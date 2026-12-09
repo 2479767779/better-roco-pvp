@@ -1,0 +1,217 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PetData {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub types: Vec<String>,
+    pub base_stats: HashMap<String, i32>,
+    #[serde(default)]
+    pub traits: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillData {
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(rename = "type")]
+    pub skill_type: String,
+    pub category: String,
+    pub cost: i32,
+    pub power: Option<i32>,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default = "default_hits")]
+    pub hits: i32,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub effect_summary: String,
+}
+
+fn default_hits() -> i32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaSetEntry {
+    pub set_name: String,
+    pub popularity: f64,
+    #[serde(default)]
+    pub nature: String,
+    #[serde(default)]
+    pub ivs: HashMap<String, i32>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub playstyle: String,
+    #[serde(default)]
+    pub threat_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoiBox {
+    pub box_coords: [f32; 4],
+    #[serde(default)]
+    pub angle: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoiBoxJson {
+    #[serde(rename = "box")]
+    pub box_coords: [f32; 4],
+    #[serde(default)]
+    pub angle: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillRoiJson {
+    pub slot: usize,
+    pub cost: RoiBoxJson,
+    pub power: RoiBoxJson,
+    pub name: RoiBoxJson,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoiConfig {
+    pub self_name: RoiBoxJson,
+    pub self_level: RoiBoxJson,
+    pub self_hp: RoiBoxJson,
+    pub self_energy_hud: RoiBoxJson,
+    pub self_energy_bottom: RoiBoxJson,
+    pub enemy_name: RoiBoxJson,
+    pub enemy_level: RoiBoxJson,
+    pub enemy_hp_pct: RoiBoxJson,
+    pub enemy_energy_hud: RoiBoxJson,
+    pub skills: Vec<SkillRoiJson>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SkillSlotState {
+    pub slot: usize,
+    pub raw_name: String,
+    pub name: String,
+    pub cost: Option<i32>,
+    pub live_power: Option<i32>,
+    pub raw_power: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UnitState {
+    pub raw_name: String,
+    pub name: String,
+    pub level: i32,
+    pub hp_current: Option<i32>,
+    pub hp_max: Option<i32>,
+    pub hp_percent: Option<f64>,
+    pub energy: Option<i32>,
+    pub energy_max: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BattleState {
+    pub self_unit: UnitState,
+    pub enemy_unit: UnitState,
+    pub self_skills: Vec<SkillSlotState>,
+    pub enemy_observed_skills: Vec<String>,
+    pub frame_size: (u32, u32),
+    pub timestamp: String,
+    pub raw_ocr: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DamageEstimate {
+    pub min_dmg: i32,
+    pub max_dmg: i32,
+    pub min_pct: f64,
+    pub max_pct: f64,
+    pub type_mult: f64,
+    pub stab: f64,
+    pub effective_power: i32,
+    pub is_ko_guaranteed: bool,
+    pub is_ko_possible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillEvaluation {
+    pub slot: usize,
+    pub name: String,
+    pub skill_type: String,
+    pub category: String,
+    pub cost: i32,
+    pub live_power: Option<i32>,
+    pub affordable: bool,
+    pub score: f64,
+    pub type_mult: Option<f64>,
+    pub damage: Option<DamageEstimate>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InferredSet {
+    pub set_name: String,
+    pub probability: f64,
+    pub nature: String,
+    pub skills: Vec<String>,
+    pub unrevealed_skills: Vec<String>,
+    pub playstyle: String,
+    pub threat_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnemyThreat {
+    pub skill: String,
+    #[serde(rename = "type")]
+    pub skill_type: String,
+    pub cost: i32,
+    pub usable_now: bool,
+    pub min_dmg: i32,
+    pub max_dmg: i32,
+    pub min_pct: f64,
+    pub max_pct: f64,
+    pub type_mult: f64,
+    pub is_ko_possible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HudBadge {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub kind: String, // "skill" | "enemy" | "summary"
+    pub rank: Option<usize>,
+    pub title: String,
+    pub detail: String,
+    pub accent: String, // "best" | "ko" | "warn" | "neutral"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BattleAdvice {
+    pub self_name: String,
+    pub self_types: Vec<String>,
+    pub enemy_name: String,
+    pub enemy_types: Vec<String>,
+    pub speed_comparison: String,
+    pub self_speed_est: i32,
+    pub enemy_speed_range: (i32, i32),
+    pub matchup_notes: Vec<String>,
+    pub inferred_sets: Vec<InferredSet>,
+    pub enemy_top_threats: Vec<EnemyThreat>,
+    pub skill_evaluations: Vec<SkillEvaluation>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnalysisPayload {
+    pub state: BattleState,
+    pub advice: BattleAdvice,
+    pub hud_badges: Vec<HudBadge>,
+    pub source_label: String,
+    pub latency_ms: u64,
+}

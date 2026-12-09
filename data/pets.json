@@ -1,0 +1,110 @@
+[
+  {
+    "id": "duck_jiji",
+    "name": "鸭吉吉",
+    "aliases": ["鸭吉吉国王", "急急急鸭", "蓬松鸭吉吉", "鸭吉"],
+    "types": ["翼", "普通"],
+    "base_stats": {"hp": 129, "atk": 70, "matk": 95, "def": 53, "mdef": 53, "spd": 105},
+    "traits": ["挺起胸脯", "国王威严(能耗1技能威力+50%)"],
+    "notes": "高生命高机动翼/普通双系精灵，低费连击速攻流代表。"
+  },
+  {
+    "id": "sonic_dog",
+    "name": "音速犬",
+    "aliases": ["音速小犬", "音速犬首领"],
+    "types": ["火"],
+    "base_stats": {"hp": 92, "atk": 118, "matk": 75, "def": 78, "mdef": 72, "spd": 125},
+    "traits": ["极速突进", "先声夺人"],
+    "notes": "高速火系物攻手，常带当头棒喝反制换宠。"
+  },
+  {
+    "id": "blazing_god",
+    "name": "烈火战神",
+    "aliases": ["火神", "首领烈火战神", "烈火战神首领"],
+    "types": ["火"],
+    "base_stats": {"hp": 108, "atk": 100, "matk": 130, "def": 88, "mdef": 85, "spd": 102},
+    "traits": ["爆燃", "助燃"],
+    "notes": "经典火系核心输出，首领化可大幅强化火系技能威力。"
+  },
+  {
+    "id": "demon_wolf",
+    "name": "恶魔狼",
+    "aliases": ["狼王", "首领恶魔狼"],
+    "types": ["恶", "冰"],
+    "base_stats": {"hp": 96, "atk": 122, "matk": 82, "def": 76, "mdef": 76, "spd": 116},
+    "traits": ["暗夜猎手"],
+    "notes": "高攻高速收割手，常与速冻印记配合打拼速残局。"
+  },
+  {
+    "id": "lisa_bubu",
+    "name": "丽莎布布",
+    "aliases": ["奇异花", "布布花"],
+    "types": ["草"],
+    "base_stats": {"hp": 122, "atk": 74, "matk": 110, "def": 102, "mdef": 105, "spd": 76},
+    "traits": ["光合吸收"],
+    "notes": "草系高耐久站场精灵，擅长消耗与续航。"
+  },
+  {
+    "id": "kawa_zhong",
+    "name": "卡瓦重",
+    "aliases": ["卡瓦", "重型卡瓦"],
+    "types": ["水", "冰"],
+    "base_stats": {"hp": 115, "atk": 98, "matk": 85, "def": 96, "mdef": 90, "spd": 74},
+    "traits": ["湿润体质"],
+    "notes": "功能型联防坦克，常用于挂速冻印记控制对方速度线。"
+  },
+  {
+    "id": "starlight_yi",
+    "name": "星光熠熠",
+    "aliases": ["星光", "光系星光"],
+    "types": ["电", "光"],
+    "base_stats": {"hp": 88, "atk": 68, "matk": 126, "def": 74, "mdef": 86, "spd": 120},
+    "traits": ["蓄电共鸣"],
+    "notes": "高速电/光双系特攻手，对翼/水/幽系压制极强。"
+  },
+  {
+    "id": "beigusi",
+    "name": "贝古斯",
+    "aliases": ["甲生命贝古斯", "生命贝古斯"],
+    "types": ["地", "机械"],
+    "base_stats": {"hp": 135, "atk": 108, "matk": 62, "def": 124, "mdef": 94, "spd": 58},
+    "traits": ["坚固甲壳", "贪心算法"],
+    "notes": "高物防联防盾牌，抗性面广，擅长开盾反伤与阵地战。"
+  },
+  {
+    "id": "haizhizhi",
+    "name": "海枝枝",
+    "aliases": ["枝枝"],
+    "types": ["水"],
+    "base_stats": {"hp": 94, "atk": 70, "matk": 112, "def": 82, "mdef": 88, "spd": 108},
+    "traits": ["激流"],
+    "notes": "灵动水系特攻手，常见于轮转体系。"
+  },
+  {
+    "id": "qilihua",
+    "name": "奇丽花",
+    "aliases": ["美丽花"],
+    "types": ["草", "毒"],
+    "base_stats": {"hp": 102, "atk": 68, "matk": 116, "def": 84, "mdef": 98, "spd": 88},
+    "traits": ["芳香扩散"],
+    "notes": "草/毒干扰与续航精灵，常见首领化或带怨念打反制。"
+  },
+  {
+    "id": "hammer_monster",
+    "name": "锤头怪",
+    "aliases": ["铁锤怪"],
+    "types": ["武", "机械"],
+    "base_stats": {"hp": 105, "atk": 124, "matk": 55, "def": 104, "mdef": 72, "spd": 68},
+    "traits": ["重锤冲击"],
+    "notes": "高物攻硬碰硬打手，克制普通与冰系。"
+  },
+  {
+    "id": "ancient_archon",
+    "name": "古卷执政官",
+    "aliases": ["执政官", "古卷"],
+    "types": ["幻", "萌"],
+    "base_stats": {"hp": 106, "atk": 64, "matk": 124, "def": 88, "mdef": 108, "spd": 96},
+    "traits": ["星陨秘术"],
+    "notes": "幻/萌双系控场核心，擅长星陨印记叠加与爆发。"
+  }
+]

@@ -1,0 +1,111 @@
+export interface SkillSlotState {
+  slot: number;
+  raw_name: string;
+  name: string;
+  cost: number | null;
+  live_power: number | null;
+  raw_power: string;
+}
+
+export interface UnitState {
+  raw_name: string;
+  name: string;
+  level: number;
+  hp_current: number | null;
+  hp_max: number | null;
+  hp_percent: number | null;
+  energy: number | null;
+  energy_max: number | null;
+}
+
+export interface BattleState {
+  self_unit: UnitState;
+  enemy_unit: UnitState;
+  self_skills: SkillSlotState[];
+  enemy_observed_skills: string[];
+  frame_size: [number, number];
+  timestamp: string;
+}
+
+export interface DamageEstimate {
+  min_dmg: number;
+  max_dmg: number;
+  min_pct: number;
+  max_pct: number;
+  type_mult: number;
+  stab: number;
+  effective_power: number;
+  is_ko_guaranteed: boolean;
+  is_ko_possible: boolean;
+}
+
+export interface SkillEvaluation {
+  slot: number;
+  name: string;
+  skill_type: string;
+  category: string;
+  cost: number;
+  live_power: number | null;
+  affordable: boolean;
+  score: number;
+  type_mult: number | null;
+  damage: DamageEstimate | null;
+  reason: string;
+}
+
+export interface InferredSet {
+  set_name: string;
+  probability: number;
+  nature: string;
+  skills: string[];
+  unrevealed_skills: string[];
+  playstyle: string;
+  threat_note: string;
+}
+
+export interface EnemyThreat {
+  skill: string;
+  type: string;
+  cost: number;
+  usable_now: boolean;
+  min_dmg: number;
+  max_dmg: number;
+  min_pct: number;
+  max_pct: number;
+  type_mult: number;
+  is_ko_possible: boolean;
+}
+
+export interface HudBadge {
+  id: string;
+  x: number;
+  y: number;
+  kind: "skill" | "enemy" | "summary" | string;
+  rank: number | null;
+  title: string;
+  detail: string;
+  accent: "best" | "ko" | "warn" | "neutral" | string;
+}
+
+export interface BattleAdvice {
+  self_name: string;
+  self_types: string[];
+  enemy_name: string;
+  enemy_types: string[];
+  speed_comparison: string;
+  self_speed_est: number;
+  enemy_speed_range: [number, number];
+  matchup_notes: string[];
+  inferred_sets: InferredSet[];
+  enemy_top_threats: EnemyThreat[];
+  skill_evaluations: SkillEvaluation[];
+  summary: string;
+}
+
+export interface AnalysisPayload {
+  state: BattleState;
+  advice: BattleAdvice;
+  hud_badges: HudBadge[];
+  source_label: string;
+  latency_ms: number;
+}
