@@ -1,5 +1,6 @@
 use crate::advisor::TacticalAdvisor;
 use crate::knowledge::KnowledgeBase;
+use crate::memory::MatchMemory;
 use crate::models::{AnalysisPayload, UserTeamConfig};
 use crate::vision::capture::{capture_screen_rgb, CaptureRect};
 use crate::vision::parser::BattleScreenParser;
@@ -19,6 +20,7 @@ pub struct AppEngine {
     pub project_root: std::path::PathBuf,
     pub observed_skills: Mutex<Vec<String>>,
     pub user_team: Mutex<UserTeamConfig>,
+    pub match_memory: Mutex<MatchMemory>,
     pub last_payload: Mutex<Option<AnalysisPayload>>,
     pub live_running: Arc<AtomicBool>,
 }
@@ -32,7 +34,8 @@ impl AppEngine {
     ) -> AnalysisPayload {
         let t0 = Instant::now();
         let mut state = self.parser.parse(img, &self.kb);
-        let obs = match observed_override {
+
+        let manual_obs = match observed_override {
             Some(list) => list,
             None => self
                 .observed_skills
@@ -40,20 +43,40 @@ impl AppEngine {
                 .map(|g| g.clone())
                 .unwrap_or_default(),
         };
-        state.enemy_observed_skills = obs
+        let manual_canon: Vec<String> = manual_obs
             .into_iter()
             .filter(|s| !s.trim().is_empty())
             .map(|s| self.kb.match_skill(&s).unwrap_or(s))
             .collect();
 
-        let team_guard = self.user_team.lock().ok().map(|g| g.clone());
+        let saved_team = self
+            .user_team
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| crate::team::default_user_team());
+
+        let (effective_team, recent_events) = if let Ok(mut mem) = self.match_memory.lock() {
+            mem.update_from_state(&state);
+            state.enemy_observed_skills =
+                mem.observed_skills_for_enemy(&state.enemy_unit.name, &manual_canon);
+            state.enemy_revealed_pets = mem.enemy_revealed_pets.clone();
+            if state.auto_team_pets.is_empty() && !mem.auto_detected_team.is_empty() {
+                state.auto_team_pets = mem.auto_detected_team.clone();
+            }
+            (mem.effective_team(&saved_team, &self.kb), mem.recent_events.clone())
+        } else {
+            state.enemy_observed_skills = manual_canon;
+            (saved_team, Vec::new())
+        };
+
         let (advice, hud_badges) =
-            TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois, team_guard.as_ref());
+            TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois, Some(&effective_team));
         let latency_ms = t0.elapsed().as_millis() as u64;
         let payload = AnalysisPayload {
             state,
             advice,
             hud_badges,
+            recent_events,
             source_label,
             latency_ms,
         };

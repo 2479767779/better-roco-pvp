@@ -3,8 +3,8 @@ use crate::damage::{
 };
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
-    BattleAdvice, BattleState, EnemyThreat, HudBadge, InferredSet, PetData, RoiConfig, SkillData,
-    SkillEvaluation, SkillSlotState, SwitchCandidate, UserTeamConfig,
+    BattleAdvice, BattleScene, BattleState, EnemyThreat, HudBadge, InferredSet, PetData, RoiConfig,
+    SkillData, SkillEvaluation, SkillSlotState, SwitchCandidate, UserTeamConfig,
 };
 use std::collections::HashMap;
 
@@ -255,6 +255,7 @@ impl TacticalAdvisor {
         };
 
         let hud_badges = Self::build_hud_badges(
+            state,
             &evals,
             &speed_comparison,
             &inferred_sets,
@@ -608,7 +609,9 @@ impl TacticalAdvisor {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_hud_badges(
+        state: &BattleState,
         evals: &[SkillEvaluation],
         speed_comparison: &str,
         inferred_sets: &[InferredSet],
@@ -617,6 +620,27 @@ impl TacticalAdvisor {
         summary: &str,
         rois: &RoiConfig,
     ) -> Vec<HudBadge> {
+        if state.scene == BattleScene::Overworld {
+            return Vec::new();
+        }
+        if state.scene == BattleScene::LeadSelection {
+            let team_str = if state.auto_team_pets.is_empty() {
+                "正在扫描我方首发阵容...".to_string()
+            } else {
+                format!("已识别本局阵容: {}", state.auto_team_pets.join(" / "))
+            };
+            return vec![HudBadge {
+                id: "summary".to_string(),
+                x: 0.50,
+                y: 0.11,
+                kind: "summary".to_string(),
+                rank: None,
+                title: "选首发阶段 · 自动识队".to_string(),
+                detail: team_str,
+                accent: "best".to_string(),
+            }];
+        }
+
         let mut badges = Vec::new();
         badges.push(HudBadge {
             id: "summary".to_string(),
@@ -655,6 +679,22 @@ impl TacticalAdvisor {
             detail: unrevealed,
             accent: "neutral".to_string(),
         });
+
+        if state.scene == BattleScene::BattleAnimation {
+            if let Some(ev) = state.banner_events.first() {
+                badges.push(HudBadge {
+                    id: "banner_event".to_string(),
+                    x: 0.50,
+                    y: 0.115,
+                    kind: "summary".to_string(),
+                    rank: None,
+                    title: "自动记牌捕捉".to_string(),
+                    detail: ev.raw_text.clone(),
+                    accent: "best".to_string(),
+                });
+            }
+            return badges;
+        }
 
         if let Some(top_sw) = switch_recs
             .first()

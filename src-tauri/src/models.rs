@@ -132,7 +132,33 @@ pub struct RoiConfig {
     pub enemy_level: RoiBoxJson,
     pub enemy_hp_pct: RoiBoxJson,
     pub enemy_energy_hud: RoiBoxJson,
+    pub scene_lead_marker: RoiBoxJson,
+    pub scene_lead_confirm: RoiBoxJson,
+    pub scene_gather_label: RoiBoxJson,
+    pub banner_self_action: RoiBoxJson,
+    pub banner_enemy_action: RoiBoxJson,
+    pub lead_slots: Vec<RoiBoxJson>,
     pub skills: Vec<SkillRoiJson>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BattleScene {
+    #[default]
+    Overworld,
+    LeadSelection,
+    BattleTurnReady,
+    BattleAnimation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BannerEvent {
+    pub side: String, // "self" | "enemy"
+    pub kind: String, // "cast" | "summon"
+    pub pet_name: String,
+    pub skill_name: Option<String>,
+    pub cost: Option<i32>,
+    pub raw_text: String,
+    pub timestamp: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -159,10 +185,14 @@ pub struct UnitState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BattleState {
+    pub scene: BattleScene,
     pub self_unit: UnitState,
     pub enemy_unit: UnitState,
     pub self_skills: Vec<SkillSlotState>,
     pub enemy_observed_skills: Vec<String>,
+    pub banner_events: Vec<BannerEvent>,
+    pub enemy_revealed_pets: Vec<String>,
+    pub auto_team_pets: Vec<String>,
     pub frame_size: (u32, u32),
     pub timestamp: String,
     pub raw_ocr: serde_json::Value,
@@ -256,6 +286,7 @@ pub struct AnalysisPayload {
     pub state: BattleState,
     pub advice: BattleAdvice,
     pub hud_badges: Vec<HudBadge>,
+    pub recent_events: Vec<BannerEvent>,
     pub source_label: String,
     pub latency_ms: u64,
 }

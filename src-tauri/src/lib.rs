@@ -2,6 +2,7 @@ pub mod advisor;
 pub mod damage;
 pub mod dispatcher;
 pub mod knowledge;
+pub mod memory;
 pub mod models;
 pub mod team;
 pub mod vision;
@@ -12,6 +13,7 @@ mod tests;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use dispatcher::{align_hud_to_rect, spawn_live_loop, AppEngine};
 use knowledge::{resolve_project_root, KnowledgeBase};
+use memory::MatchMemory;
 use models::{AnalysisPayload, PetData, SkillData, UserTeamConfig};
 use std::fs;
 use std::path::PathBuf;
@@ -292,6 +294,41 @@ fn set_hud_visible(app: AppHandle, engine: State<'_, ManagedEngine>, visible: bo
 }
 
 #[tauri::command]
+fn reset_match_memory(
+    app: AppHandle,
+    engine: State<'_, ManagedEngine>,
+) -> Result<Option<AnalysisPayload>, String> {
+    if let Ok(mut mem) = engine.0.match_memory.lock() {
+        mem.reset();
+    }
+    if let Ok(mut obs) = engine.0.observed_skills.lock() {
+        obs.clear();
+    }
+    let prev = engine.0.last_payload.lock().ok().and_then(|g| g.clone());
+    if let Some(mut p) = prev {
+        p.state.enemy_observed_skills.clear();
+        p.state.enemy_revealed_pets.clear();
+        p.state.auto_team_pets.clear();
+        p.recent_events.clear();
+        let team_guard = engine.0.user_team.lock().ok().map(|g| g.clone());
+        let (advice, badges) = advisor::TacticalAdvisor::analyze(
+            &engine.0.kb,
+            &p.state,
+            &engine.0.parser.rois,
+            team_guard.as_ref(),
+        );
+        p.advice = advice;
+        p.hud_badges = badges;
+        if let Ok(mut lp) = engine.0.last_payload.lock() {
+            *lp = Some(p.clone());
+        }
+        let _ = app.emit("battle-update", &p);
+        return Ok(Some(p));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 fn calc_starfall_damage(stacks: u32) -> u32 {
     damage::starfall_execute_damage(stacks)
 }
@@ -314,6 +351,7 @@ pub fn run() {
         project_root: root,
         observed_skills: Mutex::new(Vec::new()),
         user_team: Mutex::new(user_team),
+        match_memory: Mutex::new(MatchMemory::default()),
         last_payload: Mutex::new(None),
         live_running: Arc::new(AtomicBool::new(false)),
     });
@@ -334,6 +372,7 @@ pub fn run() {
             start_live_capture,
             stop_live_capture,
             set_hud_visible,
+            reset_match_memory,
             calc_starfall_damage,
         ])
         .run(tauri::generate_context!())

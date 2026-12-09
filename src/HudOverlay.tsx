@@ -14,7 +14,7 @@ export function HudOverlay() {
     };
   }, []);
 
-  if (!payload) {
+  if (!payload || payload.state.scene === "Overworld" || payload.hud_badges.length === 0) {
     return null;
   }
 

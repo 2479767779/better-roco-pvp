@@ -55,6 +55,13 @@ const IV_KEYS: Array<{ key: string; label: string }> = [
   { key: "spd", label: "速度" },
 ];
 
+const SCENE_LABELS: Record<string, string> = {
+  Overworld: "非战斗/大厅（HUD 自动隐藏）",
+  LeadSelection: "选首发阶段（自动读取我方 6 宠）",
+  BattleTurnReady: "战斗选招回合（显示全量建议）",
+  BattleAnimation: "出招动画/播报期（自动记牌中）",
+};
+
 export function App() {
   const [tab, setTab] = useState<"battle" | "team" | "dex">("battle");
   const [payload, setPayload] = useState<AnalysisPayload | null>(null);
@@ -190,6 +197,17 @@ export function App() {
     }
   }
 
+  async function handleResetMatchMemory() {
+    setErrorMsg("");
+    setObservedInput("");
+    try {
+      const res = await invoke<AnalysisPayload | null>("reset_match_memory");
+      if (res) setPayload(res);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
   async function handleSaveTeam() {
     if (!userTeam) return;
     setTeamSaveMsg("");
@@ -302,6 +320,13 @@ export function App() {
           >
             应用并重算敌方配招
           </button>
+          <button
+            className="btn secondary"
+            style={{ width: "100%", marginTop: 6 }}
+            onClick={handleResetMatchMemory}
+          >
+            重置本局自动记牌
+          </button>
         </div>
 
         <div className="card">
@@ -357,7 +382,7 @@ export function App() {
                 BetterGI 式透明叠层实时预览
                 {payload && (
                   <span style={{ color: "#94a3b8", fontWeight: 400, marginLeft: 10 }}>
-                    {payload.source_label} · 耗时 {payload.latency_ms} ms
+                    {SCENE_LABELS[payload.state.scene] ?? payload.state.scene} · {payload.source_label} · 耗时 {payload.latency_ms} ms
                   </span>
                 )}
               </div>
@@ -434,6 +459,36 @@ export function App() {
                       </div>
                     ))}
                   </div>
+                </div>
+
+                <div className="card">
+                  <div className="card-title">
+                    自动记牌战报流（无需手动录入，自动捕捉“使出了 / 召唤了”播报）
+                  </div>
+                  <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 6 }}>
+                    <b>已揭露敌方精灵：</b>
+                    {payload.state.enemy_revealed_pets.join("、") || "暂无"} &nbsp;|&nbsp;
+                    <b>当前敌方已暴露技能：</b>
+                    {payload.state.enemy_observed_skills.join("、") || "暂无"}
+                    {payload.state.auto_team_pets.length > 0 && (
+                      <>
+                        {" "}
+                        &nbsp;|&nbsp; <b>选首发自动识别我方阵容：</b>
+                        {payload.state.auto_team_pets.join(" / ")}
+                      </>
+                    )}
+                  </div>
+                  {payload.recent_events.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "#64748b" }}>
+                      暂无播报记录（开启实时识别后会自动捕捉双方出招与召唤换宠）
+                    </div>
+                  ) : (
+                    payload.recent_events.map((ev, i) => (
+                      <div key={i} style={{ fontSize: 12, color: "#93c5fd", padding: "2px 0" }}>
+                        [{ev.timestamp}] {ev.side === "enemy" ? "敌方" : "我方"} · {ev.raw_text}
+                      </div>
+                    ))
+                  )}
                 </div>
 
                 <div className="grid-2">

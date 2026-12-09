@@ -18,11 +18,31 @@ export interface UnitState {
   energy_max: number | null;
 }
 
+export type BattleScene =
+  | "Overworld"
+  | "LeadSelection"
+  | "BattleTurnReady"
+  | "BattleAnimation";
+
+export interface BannerEvent {
+  side: string;
+  kind: string;
+  pet_name: string;
+  skill_name: string | null;
+  cost: number | null;
+  raw_text: string;
+  timestamp: string;
+}
+
 export interface BattleState {
+  scene: BattleScene;
   self_unit: UnitState;
   enemy_unit: UnitState;
   self_skills: SkillSlotState[];
   enemy_observed_skills: string[];
+  banner_events: BannerEvent[];
+  enemy_revealed_pets: string[];
+  auto_team_pets: string[];
   frame_size: [number, number];
   timestamp: string;
 }
@@ -165,6 +185,7 @@ export interface AnalysisPayload {
   state: BattleState;
   advice: BattleAdvice;
   hud_badges: HudBadge[];
+  recent_events: BannerEvent[];
   source_label: string;
   latency_ms: number;
 }

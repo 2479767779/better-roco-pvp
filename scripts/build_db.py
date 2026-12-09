@@ -1,4 +1,4 @@
-"""Build normalized data/roco_world.db from MIT-licensed NRC_AI nrc.db + curated JSON overlays."""
+"""Build normalized data/roco_world.db from MIT NRC_AI + S5 BWIKI exports + curated JSON overlays."""
 
 from __future__ import annotations
 
@@ -74,9 +74,19 @@ def base_pet_group_name(name: str) -> str:
     return re.split(r"[（(]", name, maxsplit=1)[0].strip()
 
 
+def parse_bwiki_int(val: object) -> int | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s in ("—", "-", "--"):
+        return None
+    m = re.search(r"-?\d+", s)
+    return int(m.group(0)) if m else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build data/roco_world.db")
-    parser.add_argument("--nrc-db", required=True, help="Path to NRC_AI data/nrc.db")
+    parser.add_argument("--nrc-db", help="Optional path to NRC_AI data/nrc.db")
     parser.add_argument("--out", default=str(DATA_DIR / "roco_world.db"), help="Output SQLite DB path")
     args = parser.parse_args()
 
@@ -87,8 +97,10 @@ def main() -> int:
     curated_skills = json.loads((DATA_DIR / "skills.json").read_text(encoding="utf-8"))
     curated_meta = json.loads((DATA_DIR / "meta_sets.json").read_text(encoding="utf-8"))
 
-    src = sqlite3.connect(args.nrc_db)
-    src_cur = src.cursor()
+    bwiki_pets_path = DATA_DIR / "bwiki_pets_s5.json"
+    bwiki_skills_path = DATA_DIR / "bwiki_skills_s5.json"
+    bwiki_pets = json.loads(bwiki_pets_path.read_text(encoding="utf-8")) if bwiki_pets_path.exists() else []
+    bwiki_skills = json.loads(bwiki_skills_path.read_text(encoding="utf-8")) if bwiki_skills_path.exists() else []
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,127 +175,267 @@ def main() -> int:
         """
     )
 
-    # Evolution chains lookup
-    evo_by_pet: dict[str, str] = {}
-    for from_name, to_name, chain_text in src_cur.execute("SELECT from_name, to_name, chain_text FROM evolution"):
-        if chain_text:
-            if from_name:
-                evo_by_pet.setdefault(from_name, chain_text)
-            if to_name:
-                evo_by_pet.setdefault(to_name, chain_text)
-
-    # 1. Insert NRC_AI pets
-    nrc_id_to_name: dict[int, str] = {}
     abilities_map: dict[str, str] = {}
     unexpected_types: set[str] = set()
 
-    for row in src_cur.execute(
-        "SELECT id, name, element, evo_stage, ability, base_hp, base_atk, base_spatk, base_def, base_spdef, base_speed, spirit_no FROM pokemon"
-    ):
-        pid, name, elem, evo_stage, ability, hp, atk, matk, df, mdef, spd, spirit_no = row
-        nrc_id_to_name[pid] = name
-        t_norm = normalize_type(elem, valid_types)
-        if t_norm not in valid_types:
-            unexpected_types.add(t_norm)
-        traits = []
-        if ability and ability.strip() not in ("", ":"):
-            ab_str = ability.strip()
-            if ":" in ab_str:
-                ab_name, ab_desc = ab_str.split(":", 1)
-            elif "：" in ab_str:
-                ab_name, ab_desc = ab_str.split("：", 1)
-            else:
-                ab_name, ab_desc = ab_str, ""
-            ab_name = ab_name.strip()
-            ab_desc = ab_desc.strip()
-            if ab_name:
-                traits.append(ab_name)
-                abilities_map.setdefault(ab_name, ab_desc or ab_str)
+    # Layer 1: Optional NRC_AI nrc.db (stats, traits, 20k learnsets, evolution chains)
+    if args.nrc_db and Path(args.nrc_db).exists():
+        src = sqlite3.connect(args.nrc_db)
+        src_cur = src.cursor()
 
-        evo_chain = evo_by_pet.get(name, evo_stage or "")
-        notes = f"{spirit_no} {evo_stage}".strip() if spirit_no or evo_stage else ""
-        cur.execute(
-            """
-            INSERT OR REPLACE INTO pets (id, name, aliases_json, types_json, hp, atk, matk, def, mdef, spd, traits_json, evo_chain, notes, source)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                f"nrc_{pid}",
-                name,
-                json.dumps([], ensure_ascii=False),
-                json.dumps([t_norm], ensure_ascii=False),
-                int(hp or 80),
-                int(atk or 80),
-                int(matk or 80),
-                int(df or 80),
-                int(mdef or 80),
-                int(spd or 80),
-                json.dumps(traits, ensure_ascii=False),
-                evo_chain,
-                notes,
-                "nrc_ai",
-            ),
+        evo_by_pet: dict[str, str] = {}
+        for from_name, to_name, chain_text in src_cur.execute("SELECT from_name, to_name, chain_text FROM evolution"):
+            if chain_text:
+                if from_name:
+                    evo_by_pet.setdefault(from_name, chain_text)
+                if to_name:
+                    evo_by_pet.setdefault(to_name, chain_text)
+
+        nrc_id_to_name: dict[int, str] = {}
+        for row in src_cur.execute(
+            "SELECT id, name, element, evo_stage, ability, base_hp, base_atk, base_spatk, base_def, base_spdef, base_speed, spirit_no FROM pokemon"
+        ):
+            pid, name, elem, evo_stage, ability, hp, atk, matk, df, mdef, spd, spirit_no = row
+            nrc_id_to_name[pid] = name
+            t_norm = normalize_type(elem, valid_types)
+            if t_norm not in valid_types:
+                unexpected_types.add(t_norm)
+            traits = []
+            if ability and ability.strip() not in ("", ":"):
+                ab_str = ability.strip()
+                if ":" in ab_str:
+                    ab_name, ab_desc = ab_str.split(":", 1)
+                elif "：" in ab_str:
+                    ab_name, ab_desc = ab_str.split("：", 1)
+                else:
+                    ab_name, ab_desc = ab_str, ""
+                ab_name, ab_desc = ab_name.strip(), ab_desc.strip()
+                if ab_name:
+                    traits.append(ab_name)
+                    abilities_map.setdefault(ab_name, ab_desc or ab_str)
+
+            evo_chain = evo_by_pet.get(name, evo_stage or "")
+            notes = f"{spirit_no} {evo_stage}".strip() if spirit_no or evo_stage else ""
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO pets (id, name, aliases_json, types_json, hp, atk, matk, def, mdef, spd, traits_json, evo_chain, notes, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"nrc_{pid}",
+                    name,
+                    json.dumps([], ensure_ascii=False),
+                    json.dumps([t_norm], ensure_ascii=False),
+                    int(hp or 80),
+                    int(atk or 80),
+                    int(matk or 80),
+                    int(df or 80),
+                    int(mdef or 80),
+                    int(spd or 80),
+                    json.dumps(traits, ensure_ascii=False),
+                    evo_chain,
+                    notes,
+                    "nrc_ai",
+                ),
+            )
+
+        nrc_sid_to_name: dict[int, str] = {}
+        for row in src_cur.execute("SELECT id, name, element, category, energy_cost, power, description FROM skill"):
+            sid, name, elem, cat, cost, power, desc = row
+            nrc_sid_to_name[sid] = name
+            t_norm = normalize_type(elem, valid_types)
+            if t_norm not in valid_types:
+                unexpected_types.add(t_norm)
+            cat_norm = normalize_category(cat)
+            pwr_val = int(power) if (power is not None and int(power) > 0) else None
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO skills (id, name, aliases_json, skill_type, category, cost, power, priority, hits, tags_json, effect_summary, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"nrc_sk_{sid}",
+                    name,
+                    json.dumps([], ensure_ascii=False),
+                    t_norm,
+                    cat_norm,
+                    int(cost or 0),
+                    pwr_val,
+                    0,
+                    1,
+                    json.dumps([], ensure_ascii=False),
+                    (desc or "").strip(),
+                    "nrc_ai",
+                ),
+            )
+
+        learn_pairs: set[tuple[str, str]] = set()
+        for pid, sid in src_cur.execute("SELECT pokemon_id, skill_id FROM pokemon_skill"):
+            pname = nrc_id_to_name.get(pid)
+            sname = nrc_sid_to_name.get(sid)
+            if pname and sname:
+                learn_pairs.add((pname, sname))
+                base = base_pet_group_name(pname)
+                if base and base != pname:
+                    learn_pairs.add((base, sname))
+
+        cur.executemany(
+            "INSERT OR IGNORE INTO pet_skills (pet_name, skill_name, learn_source) VALUES (?, ?, ?)",
+            [(p, s, "nrc_ai") for p, s in learn_pairs],
         )
+        src.close()
 
-    # 2. Insert NRC_AI skills
-    nrc_sid_to_name: dict[int, str] = {}
-    for row in src_cur.execute("SELECT id, name, element, category, energy_cost, power, description FROM skill"):
-        sid, name, elem, cat, cost, power, desc = row
-        nrc_sid_to_name[sid] = name
-        t_norm = normalize_type(elem, valid_types)
+    # Layer 2: S5 BWIKI Pets (674 forms) & Skills (608 skills)
+    existing_pets = {
+        r[0]: r
+        for r in cur.execute(
+            "SELECT name, id, aliases_json, hp, atk, matk, def, mdef, spd, traits_json, evo_chain, notes FROM pets"
+        ).fetchall()
+    }
+    for bp in bwiki_pets:
+        name = (bp.get("name") or "").strip()
+        if not name:
+            continue
+        raw_types = bp.get("types") or ["普通"]
+        norm_types = [normalize_type(t, valid_types) for t in raw_types]
+        for t in norm_types:
+            if t not in valid_types:
+                unexpected_types.add(t)
+        season = (bp.get("season") or "").strip()
+        num = (bp.get("number") or "").strip()
+
+        # Match exact name or parenthetical base form in existing NRC data
+        matched_row = existing_pets.get(name)
+        if matched_row is None:
+            # e.g., BWIKI has '鸭吉吉', NRC has '鸭吉吉（蓬松的样子）'
+            for ename, erow in existing_pets.items():
+                if base_pet_group_name(ename) == name:
+                    matched_row = erow
+                    break
+
+        if matched_row:
+            _, old_id, aliases_json, hp, atk, matk, df, mdef, spd, traits_json, evo_chain, old_notes = matched_row
+            note_parts = [p for p in [f"NO.{num}" if num else "", season, old_notes] if p]
+            notes = " · ".join(dict.fromkeys(note_parts))
+            # Prefer exact BWIKI name as a row (keeping NRC variant rows if distinct)
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO pets (id, name, aliases_json, types_json, hp, atk, matk, def, mdef, spd, traits_json, evo_chain, notes, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bp.get("id") or old_id,
+                    name,
+                    aliases_json,
+                    json.dumps(norm_types, ensure_ascii=False),
+                    hp,
+                    atk,
+                    matk,
+                    df,
+                    mdef,
+                    spd,
+                    traits_json,
+                    evo_chain,
+                    notes,
+                    "bwiki_s5+nrc",
+                ),
+            )
+            # Also update dual types on NRC variant rows sharing the same base name
+            for ename, erow in existing_pets.items():
+                if ename != name and base_pet_group_name(ename) == name:
+                    cur.execute(
+                        "UPDATE pets SET types_json = ? WHERE name = ?",
+                        (json.dumps(norm_types, ensure_ascii=False), ename),
+                    )
+        else:
+            notes = f"NO.{num} · {season}图鉴已收录（种族值采用标准PVP基准估算）".strip(" ·")
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO pets (id, name, aliases_json, types_json, hp, atk, matk, def, mdef, spd, traits_json, evo_chain, notes, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bp.get("id") or f"bw_{num}_{name}",
+                    name,
+                    json.dumps([], ensure_ascii=False),
+                    json.dumps(norm_types, ensure_ascii=False),
+                    105,
+                    95,
+                    95,
+                    85,
+                    85,
+                    95,
+                    json.dumps([], ensure_ascii=False),
+                    "",
+                    notes,
+                    "bwiki_s5",
+                ),
+            )
+
+    # Add safe base-name aliases for variant-only pets (e.g., 棋骑士（白子） -> alias 棋骑士)
+    all_pet_names = {r[0] for r in cur.execute("SELECT name FROM pets").fetchall()}
+    for pname in list(all_pet_names):
+        base = base_pet_group_name(pname)
+        if base and base != pname and base not in all_pet_names:
+            row = cur.execute("SELECT aliases_json FROM pets WHERE name = ?", (pname,)).fetchone()
+            if row:
+                aliases = json.loads(row[0])
+                if base not in aliases:
+                    aliases.append(base)
+                    cur.execute(
+                        "UPDATE pets SET aliases_json = ? WHERE name = ?",
+                        (json.dumps(aliases, ensure_ascii=False), pname),
+                    )
+
+    # Upsert all 608 S5 BWIKI skills
+    for bs in bwiki_skills:
+        name = (bs.get("name") or "").strip()
+        if not name:
+            continue
+        t_norm = normalize_type(bs.get("type") or "普通", valid_types)
         if t_norm not in valid_types:
             unexpected_types.add(t_norm)
-        cat_norm = normalize_category(cat)
-        pwr_val = int(power) if (power is not None and int(power) > 0) else None
+        cat_norm = normalize_category(bs.get("category") or "状态")
+        cost_val = parse_bwiki_int(bs.get("energy"))
+        cost = cost_val if cost_val is not None else 0
+        power = parse_bwiki_int(bs.get("power"))
+        tags = list(bs.get("tags") or [])
+        desc = (bs.get("description") or "").strip()
+
+        existing_sk = cur.execute("SELECT aliases_json, id FROM skills WHERE name = ?", (name,)).fetchone()
+        aliases = json.loads(existing_sk[0]) if existing_sk else []
+        sid = (bs.get("id") or (existing_sk[1] if existing_sk else f"bw_sk_{name}"))
+
         cur.execute(
             """
             INSERT OR REPLACE INTO skills (id, name, aliases_json, skill_type, category, cost, power, priority, hits, tags_json, effect_summary, source)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                f"nrc_sk_{sid}",
+                sid,
                 name,
-                json.dumps([], ensure_ascii=False),
+                json.dumps(aliases, ensure_ascii=False),
                 t_norm,
                 cat_norm,
-                int(cost or 0),
-                pwr_val,
+                cost,
+                power,
                 0,
                 1,
-                json.dumps([], ensure_ascii=False),
-                (desc or "").strip(),
-                "nrc_ai",
+                json.dumps(tags, ensure_ascii=False),
+                desc,
+                "bwiki_s5",
             ),
         )
 
-    # 3. Insert pet_skills links (also propagate variant form learnsets to base group name)
-    learn_pairs: set[tuple[str, str]] = set()
-    for pid, sid in src_cur.execute("SELECT pokemon_id, skill_id FROM pokemon_skill"):
-        pname = nrc_id_to_name.get(pid)
-        sname = nrc_sid_to_name.get(sid)
-        if pname and sname:
-            learn_pairs.add((pname, sname))
-            base = base_pet_group_name(pname)
-            if base and base != pname:
-                learn_pairs.add((base, sname))
-
-    cur.executemany(
-        "INSERT OR IGNORE INTO pet_skills (pet_name, skill_name, learn_source) VALUES (?, ?, ?)",
-        [(p, s, "nrc_ai") for p, s in learn_pairs],
-    )
-
-    # 4. Overlay curated pets.json (preserve dual types, aliases, notes; keep existing standalone pets safe)
+    # Layer 3: Overlay curated pets.json / skills.json / meta_sets.json
     existing_pet_names = {r[0] for r in cur.execute("SELECT name FROM pets").fetchall()}
     for item in curated_pets:
         name = item["name"]
-        # Filter out aliases that collide with an already-existing distinct pet (e.g., 火神 vs 烈火战神)
         aliases = [a for a in item.get("aliases", []) if a not in existing_pet_names or a == name]
         row = cur.execute("SELECT aliases_json, traits_json, evo_chain, id FROM pets WHERE name = ?", (name,)).fetchone()
         if row:
-            old_aliases = json.loads(row[0])
-            merged_aliases = list(dict.fromkeys([*old_aliases, *aliases]))
-            old_traits = json.loads(row[1])
-            merged_traits = list(dict.fromkeys([*item.get("traits", []), *old_traits]))
+            merged_aliases = list(dict.fromkeys([*json.loads(row[0]), *aliases]))
+            merged_traits = list(dict.fromkeys([*item.get("traits", []), *json.loads(row[1])]))
             evo_chain = row[2]
             pid = row[3]
         else:
@@ -316,16 +468,17 @@ def main() -> int:
             ),
         )
 
-    # 5. Overlay curated skills.json (preserves calibrated cost/tags/aliases)
     for item in curated_skills:
         name = item["name"]
-        row = cur.execute("SELECT aliases_json, id, effect_summary FROM skills WHERE name = ?", (name,)).fetchone()
+        row = cur.execute("SELECT aliases_json, id, effect_summary, tags_json FROM skills WHERE name = ?", (name,)).fetchone()
         if row:
             merged_aliases = list(dict.fromkeys([*json.loads(row[0]), *item.get("aliases", [])]))
+            merged_tags = list(dict.fromkeys([*item.get("tags", []), *json.loads(row[3])]))
             sid = row[1]
-            summary = item.get("effect_summary") or row[2]
+            summary = row[2] or item.get("effect_summary", "")
         else:
             merged_aliases = item.get("aliases", [])
+            merged_tags = item.get("tags", [])
             sid = f"curated_{name}"
             summary = item.get("effect_summary", "")
 
@@ -344,13 +497,12 @@ def main() -> int:
                 int(item["power"]) if item.get("power") is not None else None,
                 int(item.get("priority", 0)),
                 int(item.get("hits", 1)),
-                json.dumps(item.get("tags", []), ensure_ascii=False),
+                json.dumps(merged_tags, ensure_ascii=False),
                 summary,
                 "curated",
             ),
         )
 
-    # 6. Insert abilities, marks, and meta_sets
     cur.executemany(
         "INSERT OR REPLACE INTO abilities (name, description) VALUES (?, ?)",
         sorted(abilities_map.items()),
@@ -379,18 +531,19 @@ def main() -> int:
             )
 
     dst.commit()
-
     counts = {
         tbl: cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
         for tbl in ("pets", "skills", "pet_skills", "abilities", "marks", "meta_sets")
     }
-    dst.close()
-    src.close()
-
-    size_kb = out_path.stat().st_size / 1024.0
-    print(f"Built {out_path} ({size_kb:.1f} KB)")
+    print(f"Built {out_path} ({out_path.stat().st_size / 1024.0:.1f} KB)")
     print("Row counts:", counts)
     print("Unexpected types:", unexpected_types or "None (all 18 valid)")
+    for check in ("冥古龙", "画间沉铁兽", "克莱因龙", "乐乐鲨"):
+        print("  Pet", check, "->", cur.execute("SELECT name, types_json, source FROM pets WHERE name = ?", (check,)).fetchone())
+    for sk in ("羽翼庇护", "吓退", "冥暗诅咒", "严霜"):
+        print("  Skill", sk, "->", cur.execute("SELECT name, skill_type, category, cost, power FROM skills WHERE name = ?", (sk,)).fetchone())
+
+    dst.close()
     return 0
 
 
