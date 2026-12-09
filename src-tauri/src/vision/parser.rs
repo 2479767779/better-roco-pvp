@@ -286,6 +286,7 @@ impl BattleScreenParser {
             banner_events,
             enemy_revealed_pets: Vec::new(),
             auto_team_pets: Vec::new(),
+            enemy_defense_on_cd: false,
             frame_size: (img.width(), img.height()),
             timestamp: ts,
             raw_ocr: json!({

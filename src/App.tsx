@@ -6,6 +6,7 @@ import type {
   AnalysisPayload,
   MarkData,
   PetData,
+  ReplaySummary,
   SkillData,
   UserTeamConfig,
 } from "./types";
@@ -81,6 +82,8 @@ export function App() {
 
   const [starfallStacks, setStarfallStacks] = useState(5);
   const [starfallDmg, setStarfallDmg] = useState(121);
+  const [replayList, setReplayList] = useState<ReplaySummary[]>([]);
+  const [replayMsg, setReplayMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
@@ -100,6 +103,7 @@ export function App() {
       .catch(() => {});
 
     refreshWindowStatus();
+    refreshReplays();
 
     const unlisten = listen<AnalysisPayload>("battle-update", (ev) => {
       setPayload(ev.payload);
@@ -197,9 +201,31 @@ export function App() {
     }
   }
 
+  async function refreshReplays() {
+    try {
+      const list = await invoke<ReplaySummary[]>("list_match_replays");
+      setReplayList(list);
+    } catch {
+      // ignore in browser preview mode
+    }
+  }
+
+  async function handleSaveReplay(outcome = "undecided") {
+    setErrorMsg("");
+    setReplayMsg("");
+    try {
+      const savedPath = await invoke<string>("save_match_replay", { outcome });
+      setReplayMsg(`已保存战报至: ${savedPath}`);
+      await refreshReplays();
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
   async function handleResetMatchMemory() {
     setErrorMsg("");
     setObservedInput("");
+    setReplayMsg("");
     try {
       const res = await invoke<AnalysisPayload | null>("reset_match_memory");
       if (res) setPayload(res);
@@ -273,7 +299,7 @@ export function App() {
         <div>
           <div className="brand">Better Roco PVP</div>
           <div className="brand-sub">
-            v0.3 ·{" "}
+            v0.5 ·{" "}
             {knowledge
               ? `${knowledge.pet_count} 精灵 · ${knowledge.skill_count} 技能`
               : "加载中"}
@@ -427,6 +453,11 @@ export function App() {
                         {payload.state.enemy_unit.level} · HP{" "}
                         {payload.state.enemy_unit.hp_percent ?? "?"}% · 能量 ★
                         {payload.state.enemy_unit.energy ?? "?"}
+                        {payload.state.enemy_defense_on_cd && (
+                          <span className="pill best" style={{ marginLeft: 8 }}>
+                            敌方防御CD空窗
+                          </span>
+                        )}
                       </div>
                       <div>
                         <b>速度线：</b>
@@ -437,6 +468,12 @@ export function App() {
                           • {n}
                         </div>
                       ))}
+                      {payload.advice.tactical_notes &&
+                        payload.advice.tactical_notes.map((n, i) => (
+                          <div key={`t_${i}`} style={{ color: "#fbbf24" }}>
+                            ★ {n}
+                          </div>
+                        ))}
                     </div>
                   </div>
 
@@ -462,9 +499,42 @@ export function App() {
                 </div>
 
                 <div className="card">
-                  <div className="card-title">
-                    自动记牌战报流（无需手动录入，自动捕捉“使出了 / 召唤了”播报）
+                  <div
+                    className="card-title"
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+                  >
+                    <span>
+                      自动记牌与结构化战报录制（已归档 {replayList.length} 场）
+                    </span>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        className="btn secondary"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => handleSaveReplay("win")}
+                      >
+                        保存战报(胜)
+                      </button>
+                      <button
+                        className="btn secondary"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => handleSaveReplay("loss")}
+                      >
+                        保存战报(负)
+                      </button>
+                      <button
+                        className="btn secondary"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => handleSaveReplay("undecided")}
+                      >
+                        保存结构化战报
+                      </button>
+                    </div>
                   </div>
+                  {replayMsg && (
+                    <div style={{ fontSize: 12, color: "#4ade80", marginBottom: 6 }}>
+                      {replayMsg}
+                    </div>
+                  )}
                   <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 6 }}>
                     <b>已揭露敌方精灵：</b>
                     {payload.state.enemy_revealed_pets.join("、") || "暂无"} &nbsp;|&nbsp;
@@ -512,7 +582,17 @@ export function App() {
                             {ev.reason}
                           </div>
                         </div>
-                        <span className={`pill ${idx === 0 ? "best" : ""}`}>评分 {ev.score}</span>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+                          <span className={`pill ${idx === 0 ? "best" : ""}`}>评分 {ev.score}</span>
+                          {ev.expected_ev != null && ev.worst_case_score != null && (
+                            <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                              EV {ev.expected_ev > 0 ? `+${ev.expected_ev}` : ev.expected_ev} / 保底{" "}
+                              {ev.worst_case_score > 0
+                                ? `+${ev.worst_case_score}`
+                                : ev.worst_case_score}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

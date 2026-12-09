@@ -43,6 +43,7 @@ export interface BattleState {
   banner_events: BannerEvent[];
   enemy_revealed_pets: string[];
   auto_team_pets: string[];
+  enemy_defense_on_cd?: boolean;
   frame_size: [number, number];
   timestamp: string;
 }
@@ -68,6 +69,8 @@ export interface SkillEvaluation {
   live_power: number | null;
   affordable: boolean;
   score: number;
+  expected_ev?: number | null;
+  worst_case_score?: number | null;
   type_mult: number | null;
   damage: DamageEstimate | null;
   reason: string;
@@ -178,7 +181,18 @@ export interface BattleAdvice {
   enemy_top_threats: EnemyThreat[];
   skill_evaluations: SkillEvaluation[];
   switch_recommendations: SwitchCandidate[];
+  tactical_notes?: string[];
   summary: string;
+}
+
+export interface ReplaySummary {
+  match_id: string;
+  filename: string;
+  started_at: string;
+  turn_count: number;
+  outcome: string;
+  self_team: string[];
+  enemy_revealed_pets: string[];
 }
 
 export interface AnalysisPayload {

@@ -56,10 +56,11 @@ impl AppEngine {
             .unwrap_or_else(|_| crate::team::default_user_team());
 
         let (effective_team, recent_events) = if let Ok(mut mem) = self.match_memory.lock() {
-            mem.update_from_state(&state);
+            mem.update_from_state(&state, &self.kb);
             state.enemy_observed_skills =
                 mem.observed_skills_for_enemy(&state.enemy_unit.name, &manual_canon);
             state.enemy_revealed_pets = mem.enemy_revealed_pets.clone();
+            state.enemy_defense_on_cd = mem.enemy_defense_on_cd;
             if state.auto_team_pets.is_empty() && !mem.auto_detected_team.is_empty() {
                 state.auto_team_pets = mem.auto_detected_team.clone();
             }
@@ -71,6 +72,9 @@ impl AppEngine {
 
         let (advice, hud_badges) =
             TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois, Some(&effective_team));
+        if let Ok(mut mem) = self.match_memory.lock() {
+            mem.record_recommendation(&advice.summary);
+        }
         let latency_ms = t0.elapsed().as_millis() as u64;
         let payload = AnalysisPayload {
             state,

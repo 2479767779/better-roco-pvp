@@ -4,6 +4,7 @@ pub mod dispatcher;
 pub mod knowledge;
 pub mod memory;
 pub mod models;
+pub mod replay;
 pub mod team;
 pub mod vision;
 
@@ -333,6 +334,41 @@ fn calc_starfall_damage(stacks: u32) -> u32 {
     damage::starfall_execute_damage(stacks)
 }
 
+#[tauri::command]
+fn save_match_replay(
+    engine: State<'_, ManagedEngine>,
+    outcome: Option<String>,
+) -> Result<String, String> {
+    let mut replay = engine
+        .0
+        .match_memory
+        .lock()
+        .map_err(|_| "Failed to lock match memory".to_string())?
+        .current_replay
+        .clone();
+    if let Some(o) = outcome {
+        if !o.trim().is_empty() {
+            replay.outcome = o.trim().to_string();
+        }
+    }
+    if replay.self_team.is_empty() {
+        if let Ok(team) = engine.0.user_team.lock() {
+            replay.self_team = team
+                .slots
+                .iter()
+                .map(|s| s.pet_name.clone())
+                .filter(|n| !n.is_empty())
+                .collect();
+        }
+    }
+    replay::save_replay(&engine.0.project_root, &replay)
+}
+
+#[tauri::command]
+fn list_match_replays(engine: State<'_, ManagedEngine>) -> Vec<replay::ReplaySummary> {
+    replay::list_replays(&engine.0.project_root)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = resolve_project_root();
@@ -374,6 +410,8 @@ pub fn run() {
             set_hud_visible,
             reset_match_memory,
             calc_starfall_damage,
+            save_match_replay,
+            list_match_replays,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -8,6 +8,7 @@ __pycache__/
 data/models/*.onnx
 data/models/*.dll
 data/user_team.json
+data/replays/
 samples/debug_*.jpg
 samples/debug_*.png
 .pytest_cache/

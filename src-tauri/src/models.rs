@@ -193,6 +193,8 @@ pub struct BattleState {
     pub banner_events: Vec<BannerEvent>,
     pub enemy_revealed_pets: Vec<String>,
     pub auto_team_pets: Vec<String>,
+    #[serde(default)]
+    pub enemy_defense_on_cd: bool,
     pub frame_size: (u32, u32),
     pub timestamp: String,
     pub raw_ocr: serde_json::Value,
@@ -221,6 +223,10 @@ pub struct SkillEvaluation {
     pub live_power: Option<i32>,
     pub affordable: bool,
     pub score: f64,
+    #[serde(default)]
+    pub expected_ev: Option<f64>,
+    #[serde(default)]
+    pub worst_case_score: Option<f64>,
     pub type_mult: Option<f64>,
     pub damage: Option<DamageEstimate>,
     pub reason: String,
@@ -278,6 +284,8 @@ pub struct BattleAdvice {
     pub enemy_top_threats: Vec<EnemyThreat>,
     pub skill_evaluations: Vec<SkillEvaluation>,
     pub switch_recommendations: Vec<SwitchCandidate>,
+    #[serde(default)]
+    pub tactical_notes: Vec<String>,
     pub summary: String,
 }
 

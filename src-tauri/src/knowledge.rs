@@ -379,6 +379,8 @@ impl KnowledgeBase {
         self.skills.get(&canonical)
     }
 
+    /// Compute type effectiveness multiplier following Roco Kingdom: World's
+    /// "additive weakness, multiplicative resistance" rule (1x->2, 2x->3; 1r->0.5, 2r->0.25).
     pub fn type_multiplier(&self, atk_type: &str, def_types: &[String]) -> f64 {
         if atk_type.is_empty() || def_types.is_empty() {
             return 1.0;
@@ -386,11 +388,23 @@ impl KnowledgeBase {
         let Some(row) = self.type_chart.get(atk_type) else {
             return 1.0;
         };
-        let mut mult = 1.0;
+        let mut weak_count: i32 = 0;
+        let mut resist_count: i32 = 0;
         for dt in def_types {
-            mult *= row.get(dt).copied().unwrap_or(1.0);
+            let v = row.get(dt).copied().unwrap_or(1.0);
+            if v > 1.5 {
+                weak_count += 1;
+            } else if v < 0.75 {
+                resist_count += 1;
+            }
         }
-        (mult * 10000.0).round() / 10000.0
+        if weak_count > resist_count {
+            1.0 + (weak_count - resist_count) as f64
+        } else if resist_count > weak_count {
+            0.5_f64.powi(resist_count - weak_count)
+        } else {
+            1.0
+        }
     }
 
     pub fn infer_enemy_sets(&self, enemy_name: &str, observed_skills: &[String]) -> Vec<InferredSet> {

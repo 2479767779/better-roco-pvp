@@ -3,10 +3,137 @@ use crate::damage::{
 };
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
-    BattleAdvice, BattleScene, BattleState, EnemyThreat, HudBadge, InferredSet, PetData, RoiConfig,
-    SkillData, SkillEvaluation, SkillSlotState, SwitchCandidate, UserTeamConfig,
+    BattleAdvice, BattleScene, BattleState, DamageEstimate, EnemyThreat, HudBadge, InferredSet,
+    PetData, RoiConfig, SkillData, SkillEvaluation, SkillSlotState, SwitchCandidate,
+    UserTeamConfig,
 };
+use regex::Regex;
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+fn dr_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"减伤\s*(\d+)%").unwrap())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MacroCategory {
+    Attack,
+    Defense,
+    Status,
+    SwitchOrGather,
+}
+
+#[derive(Debug, Clone)]
+struct SkillMechanics {
+    macro_cat: MacroCategory,
+    priority: i32,
+    counter_target: Option<MacroCategory>,
+    counter_reflect: bool,
+    counter_interrupt: bool,
+    counter_power_mult: f64,
+    damage_reduction: f64,
+    is_switch_out: bool,
+    is_dispel_mark: bool,
+    is_dispel_buff: bool,
+    is_heal: bool,
+}
+
+impl SkillMechanics {
+    fn from_skill(sk: &SkillData) -> Self {
+        let sum = sk.effect_summary.as_str();
+        let macro_cat = if sk.category == "防御" || sk.tags.iter().any(|t| t == "defense") {
+            MacroCategory::Defense
+        } else if matches!(sk.category.as_str(), "物理" | "魔法") {
+            MacroCategory::Attack
+        } else {
+            MacroCategory::Status
+        };
+
+        let mut priority = sk.priority;
+        if priority == 0 {
+            if sum.contains("先手+2") {
+                priority = 2;
+            } else if sum.contains("先手+1") {
+                priority = 1;
+            } else if sum.contains("先手-2") {
+                priority = -2;
+            } else if sum.contains("先手-1") {
+                priority = -1;
+            }
+        }
+
+        let counter_target = if sum.contains("应对攻击") {
+            Some(MacroCategory::Attack)
+        } else if sum.contains("应对防御") {
+            Some(MacroCategory::Defense)
+        } else if sum.contains("应对状态") {
+            Some(MacroCategory::Status)
+        } else {
+            None
+        };
+
+        let counter_reflect =
+            sum.contains("威力与被应对技能相等") || sum.contains("反弹");
+        let counter_interrupt = sum.contains("打断");
+        let counter_power_mult = if sum.contains("+150%") {
+            2.5
+        } else if sum.contains("+100%") {
+            2.0
+        } else if sum.contains("威力+") || counter_target.is_some() {
+            1.5
+        } else {
+            1.0
+        };
+
+        let damage_reduction = if let Some(cap) = dr_regex().captures(sum) {
+            cap.get(1)
+                .and_then(|m| m.as_str().parse::<f64>().ok())
+                .map(|v| (v / 100.0).clamp(0.0, 0.95))
+                .unwrap_or(0.6)
+        } else if macro_cat == MacroCategory::Defense {
+            0.6
+        } else {
+            0.0
+        };
+
+        let is_switch_out = sum.contains("脱离") || sum.contains("替换");
+        let is_dispel_mark = sum.contains("驱散") && sum.contains("印记");
+        let is_dispel_buff =
+            sum.contains("驱散") || sum.contains("洗礼") || sk.name == "晒太阳";
+        let is_heal = (sum.contains("回复") && (sum.contains("生命") || sum.contains("HP")))
+            || sum.contains("吸血");
+
+        Self {
+            macro_cat,
+            priority,
+            counter_target,
+            counter_reflect,
+            counter_interrupt,
+            counter_power_mult,
+            damage_reduction,
+            is_switch_out,
+            is_dispel_mark,
+            is_dispel_buff,
+            is_heal,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct EnemyAction {
+    name: String,
+    macro_cat: MacroCategory,
+    priority: i32,
+    counter_target: Option<MacroCategory>,
+    counter_interrupt: bool,
+    counter_reflect: bool,
+    counter_power_mult: f64,
+    damage_reduction: f64,
+    dmg_pct: f64,
+    is_switch: bool,
+    prob: f64,
+}
 
 fn unknown_pet(name: &str) -> PetData {
     let mut base_stats = HashMap::new();
@@ -102,7 +229,6 @@ impl TacticalAdvisor {
             60
         };
 
-        // Check user_team for exact build of active pet
         let active_build = user_team.and_then(|team| {
             team.slots.iter().find(|s| {
                 kb.match_pet(&s.pet_name)
@@ -115,7 +241,7 @@ impl TacticalAdvisor {
             (nature_multipliers(&b.nature), ivs_from_list(&b.ivs))
         } else {
             let mut n = HashMap::new();
-            n.insert("spd", 1.1);
+            n.insert("spd", 1.2);
             let mut iv = HashMap::new();
             iv.insert("hp", 10);
             iv.insert("matk", 10);
@@ -138,7 +264,9 @@ impl TacticalAdvisor {
         enemy_iv.insert("spd", 10);
         let enemy_stats = estimate_stats(&enemy_pet, enemy_level, None, Some(&enemy_iv), None);
 
-        let self_hp_cur = state.self_unit.hp_current.unwrap_or(self_stats["hp"]);
+        let self_hp_max = self_stats["hp"].max(1);
+        let self_hp_cur = state.self_unit.hp_current.unwrap_or(self_hp_max);
+        let self_hp_pct = (self_hp_cur as f64 / self_hp_max as f64) * 100.0;
         let enemy_hp_pct = state.enemy_unit.hp_percent.unwrap_or(100.0);
         let enemy_hp_cur = (enemy_stats["hp"] as f64 * (enemy_hp_pct / 100.0)).round() as i32;
 
@@ -163,9 +291,11 @@ impl TacticalAdvisor {
 
         let mut matchup_notes = Vec::new();
         let mut self_disadvantaged = false;
+        let mut enemy_disadvantaged = false;
         for t in &self_pet.types {
             let m = kb.type_multiplier(t, &enemy_pet.types);
             if m >= 2.0 {
+                enemy_disadvantaged = true;
                 matchup_notes.push(format!(
                     "我方[{t}]本系技能 {m}x 克制敌方{}",
                     enemy_pet.types.join("/")
@@ -198,26 +328,79 @@ impl TacticalAdvisor {
         );
 
         let self_energy = state.self_unit.energy.unwrap_or(10);
-        let threat_ko_risk = enemy_top_threats.iter().any(|t| t.is_ko_possible);
-        let speed_tied_or_slower = self_spd <= enemy_spd_range.1;
+        let enemy_energy = state.enemy_unit.energy.unwrap_or(10);
+
+        let enemy_actions = Self::build_enemy_action_distribution(
+            kb,
+            &enemy_pet,
+            &self_pet,
+            &enemy_stats,
+            &self_stats,
+            self_hp_cur,
+            self_hp_pct,
+            enemy_hp_pct,
+            enemy_energy,
+            state.enemy_defense_on_cd,
+            enemy_disadvantaged,
+            &inferred_sets,
+            &enemy_top_threats,
+        );
+
+        // Best Turn-2 follow-up attack power estimate for Expectimax lookahead
+        let best_t2_dmg_pct = state
+            .self_skills
+            .iter()
+            .filter_map(|slot| {
+                let lookup = if !slot.name.is_empty() {
+                    &slot.name
+                } else {
+                    &slot.raw_name
+                };
+                let sk = kb
+                    .get_skill(lookup)
+                    .cloned()
+                    .unwrap_or_else(|| unknown_skill(slot));
+                let cost = slot.cost.unwrap_or(sk.cost);
+                if cost > (self_energy + 2).min(10) {
+                    return None;
+                }
+                let live_power = slot.live_power.or(sk.power);
+                calculate_damage(
+                    &self_pet,
+                    &enemy_pet,
+                    &sk,
+                    live_power,
+                    level,
+                    kb,
+                    &self_stats,
+                    &enemy_stats,
+                    Some(enemy_hp_cur),
+                )
+                .map(|d| (d.min_pct + d.max_pct) * 0.5)
+            })
+            .fold(0.0_f64, f64::max);
 
         let mut evals: Vec<SkillEvaluation> = state
             .self_skills
             .iter()
             .map(|slot| {
-                Self::evaluate_skill(
+                Self::evaluate_skill_expectimax(
                     kb,
                     slot,
                     &self_pet,
                     &enemy_pet,
+                    level,
                     &self_stats,
                     &enemy_stats,
-                    self_hp_cur,
+                    self_hp_pct,
                     enemy_hp_cur,
                     enemy_hp_pct,
                     self_energy,
-                    speed_tied_or_slower,
-                    threat_ko_risk,
+                    self_spd,
+                    enemy_spd_range,
+                    best_t2_dmg_pct,
+                    state.enemy_defense_on_cd,
+                    &enemy_actions,
                 )
             })
             .collect();
@@ -237,6 +420,14 @@ impl TacticalAdvisor {
             user_team,
         );
 
+        let tactical_notes = Self::build_tactical_notes(
+            state,
+            &enemy_actions,
+            self_disadvantaged,
+            &inferred_sets,
+            &evals,
+        );
+
         let summary = if let Some(best) = evals.first().filter(|e| e.affordable) {
             if self_disadvantaged {
                 if let Some(top_sw) = switch_recommendations.first().filter(|s| s.score >= 65.0) {
@@ -245,10 +436,16 @@ impl TacticalAdvisor {
                         top_sw.pet_name, top_sw.reason, best.slot, best.name
                     )
                 } else {
-                    format!("首推 [{}] {}（耗能 {}）：{}", best.slot, best.name, best.cost, best.reason)
+                    format!(
+                        "首推 [{}] {}（耗能 {}）：{}",
+                        best.slot, best.name, best.cost, best.reason
+                    )
                 }
             } else {
-                format!("首推 [{}] {}（耗能 {}）：{}", best.slot, best.name, best.cost, best.reason)
+                format!(
+                    "首推 [{}] {}（耗能 {}）：{}",
+                    best.slot, best.name, best.cost, best.reason
+                )
             }
         } else {
             "当前能量不足或技能未完整识别，建议聚能或观察敌方动作。".to_string()
@@ -260,6 +457,7 @@ impl TacticalAdvisor {
             &speed_comparison,
             &inferred_sets,
             &switch_recommendations,
+            &tactical_notes,
             self_disadvantaged,
             &summary,
             rois,
@@ -278,10 +476,639 @@ impl TacticalAdvisor {
             enemy_top_threats,
             skill_evaluations: evals,
             switch_recommendations,
+            tactical_notes,
             summary,
         };
 
         (advice, hud_badges)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_enemy_action_distribution(
+        kb: &KnowledgeBase,
+        enemy_pet: &PetData,
+        self_pet: &PetData,
+        enemy_stats: &HashMap<String, i32>,
+        self_stats: &HashMap<String, i32>,
+        self_hp_cur: i32,
+        self_hp_pct: f64,
+        enemy_hp_pct: f64,
+        enemy_energy: i32,
+        enemy_defense_on_cd: bool,
+        enemy_disadvantaged: bool,
+        inferred_sets: &[InferredSet],
+        threats: &[EnemyThreat],
+    ) -> Vec<EnemyAction> {
+        let mut actions = Vec::new();
+        let mut seen = Vec::new();
+
+        // 1. Add top affordable attacking threats
+        for t in threats.iter().take(2) {
+            if !t.usable_now {
+                continue;
+            }
+            if let Some(sk) = kb.get_skill(&t.skill) {
+                let mech = SkillMechanics::from_skill(sk);
+                let mid_pct = (t.min_pct + t.max_pct) * 0.5;
+                let mut w = 2.5 + (mid_pct / 25.0);
+                if t.is_ko_possible {
+                    w += 3.5;
+                }
+                if enemy_defense_on_cd {
+                    w *= 1.25;
+                }
+                seen.push(sk.name.clone());
+                actions.push(EnemyAction {
+                    name: sk.name.clone(),
+                    macro_cat: MacroCategory::Attack,
+                    priority: mech.priority,
+                    counter_target: mech.counter_target,
+                    counter_interrupt: mech.counter_interrupt,
+                    counter_reflect: mech.counter_reflect,
+                    counter_power_mult: mech.counter_power_mult,
+                    damage_reduction: 0.0,
+                    dmg_pct: mid_pct,
+                    is_switch: false,
+                    prob: w,
+                });
+            }
+        }
+
+        // 2. Scan inferred sets for Defense and Status options
+        let mut added_defense = false;
+        let mut added_status = false;
+        for set in inferred_sets.iter().take(2) {
+            for sk_name in &set.skills {
+                if seen.contains(sk_name) {
+                    continue;
+                }
+                let Some(sk) = kb.get_skill(sk_name) else {
+                    continue;
+                };
+                if sk.cost > enemy_energy {
+                    continue;
+                }
+                let mech = SkillMechanics::from_skill(sk);
+                if mech.macro_cat == MacroCategory::Defense && !added_defense {
+                    added_defense = true;
+                    // When defense is on cooldown, enemy cannot use defense!
+                    let w = if enemy_defense_on_cd {
+                        0.0
+                    } else if enemy_hp_pct < 55.0 || enemy_disadvantaged {
+                        2.6
+                    } else if mech.counter_target == Some(MacroCategory::Attack) {
+                        2.1
+                    } else {
+                        1.5
+                    };
+                    if w > 0.0 {
+                        seen.push(sk.name.clone());
+                        actions.push(EnemyAction {
+                            name: sk.name.clone(),
+                            macro_cat: MacroCategory::Defense,
+                            priority: mech.priority,
+                            counter_target: mech.counter_target,
+                            counter_interrupt: mech.counter_interrupt,
+                            counter_reflect: mech.counter_reflect,
+                            counter_power_mult: mech.counter_power_mult,
+                            damage_reduction: mech.damage_reduction,
+                            dmg_pct: 0.0,
+                            is_switch: false,
+                            prob: w,
+                        });
+                    }
+                } else if mech.macro_cat == MacroCategory::Status && !added_status {
+                    added_status = true;
+                    let w = if enemy_hp_pct >= 65.0 && self_hp_pct >= 50.0 {
+                        2.0
+                    } else {
+                        1.1
+                    };
+                    seen.push(sk.name.clone());
+                    actions.push(EnemyAction {
+                        name: sk.name.clone(),
+                        macro_cat: MacroCategory::Status,
+                        priority: mech.priority,
+                        counter_target: mech.counter_target,
+                        counter_interrupt: mech.counter_interrupt,
+                        counter_reflect: mech.counter_reflect,
+                        counter_power_mult: mech.counter_power_mult,
+                        damage_reduction: 0.0,
+                        dmg_pct: 0.0,
+                        is_switch: false,
+                        prob: w,
+                    });
+                }
+            }
+        }
+
+        // Ensure at least one representative attack if threats list was empty (e.g. low energy fallback)
+        if !actions
+            .iter()
+            .any(|a| a.macro_cat == MacroCategory::Attack)
+        {
+            if let Some(fallback_sk) = inferred_sets
+                .first()
+                .and_then(|s| s.skills.iter().find_map(|n| kb.get_skill(n)))
+                .filter(|sk| matches!(sk.category.as_str(), "物理" | "魔法") && sk.cost <= enemy_energy)
+            {
+                let dmg_pct = calculate_damage(
+                    enemy_pet,
+                    self_pet,
+                    fallback_sk,
+                    None,
+                    60,
+                    kb,
+                    enemy_stats,
+                    self_stats,
+                    Some(self_hp_cur),
+                )
+                .map(|d| (d.min_pct + d.max_pct) * 0.5)
+                .unwrap_or(20.0);
+                let mech = SkillMechanics::from_skill(fallback_sk);
+                actions.push(EnemyAction {
+                    name: fallback_sk.name.clone(),
+                    macro_cat: MacroCategory::Attack,
+                    priority: mech.priority,
+                    counter_target: mech.counter_target,
+                    counter_interrupt: mech.counter_interrupt,
+                    counter_reflect: mech.counter_reflect,
+                    counter_power_mult: mech.counter_power_mult,
+                    damage_reduction: 0.0,
+                    dmg_pct,
+                    is_switch: false,
+                    prob: 2.5,
+                });
+            }
+        }
+
+        // 3. Switch / Gather Energy action
+        let sw_weight = if enemy_energy <= 1 {
+            3.2
+        } else if enemy_disadvantaged {
+            2.2
+        } else {
+            0.8
+        };
+        actions.push(EnemyAction {
+            name: if enemy_disadvantaged {
+                "换宠联防".to_string()
+            } else {
+                "聚能/换宠".to_string()
+            },
+            macro_cat: MacroCategory::SwitchOrGather,
+            priority: 0,
+            counter_target: None,
+            counter_interrupt: false,
+            counter_reflect: false,
+            counter_power_mult: 1.0,
+            damage_reduction: 0.0,
+            dmg_pct: 0.0,
+            is_switch: enemy_disadvantaged,
+            prob: sw_weight,
+        });
+
+        let total: f64 = actions.iter().map(|a| a.prob).sum();
+        if total > 0.0 {
+            for a in &mut actions {
+                a.prob /= total;
+            }
+        }
+        actions
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_pair_expectimax(
+        self_sk: &SkillData,
+        self_mech: &SkillMechanics,
+        self_dmg: Option<&DamageEstimate>,
+        self_hp_pct: f64,
+        enemy_hp_pct: f64,
+        self_energy: i32,
+        self_cost: i32,
+        self_spd: i32,
+        enemy_spd_range: (i32, i32),
+        best_t2_dmg_pct: f64,
+        enemy_action: &EnemyAction,
+    ) -> f64 {
+        let base_self_dmg_pct = self_dmg
+            .map(|d| (d.min_pct + d.max_pct) * 0.5)
+            .unwrap_or(0.0);
+
+        let self_counter_hit = self_mech.counter_target == Some(enemy_action.macro_cat);
+        let enemy_counter_hit = enemy_action.counter_target == Some(self_mech.macro_cat);
+
+        // Determine 4-tier turn order probability: p_self_first in [0.0, 1.0]
+        let p_self_first: f64 = if enemy_action.is_switch {
+            // Tier 1: Switch happens at absolute priority
+            0.0
+        } else if self_counter_hit && !enemy_counter_hit {
+            // Tier 2: Counter success guarantees first move
+            1.0
+        } else if enemy_counter_hit && !self_counter_hit {
+            0.0
+        } else if self_mech.priority != enemy_action.priority {
+            // Tier 3: Skill priority modifier
+            if self_mech.priority > enemy_action.priority {
+                1.0
+            } else {
+                0.0
+            }
+        } else if self_spd > enemy_spd_range.1 {
+            // Tier 4: Speed stat
+            1.0
+        } else if self_spd < enemy_spd_range.0 {
+            0.0
+        } else {
+            0.5
+        };
+
+        // Effective Turn-1 damage dealt by self
+        let mut eff_self_dmg = base_self_dmg_pct;
+        if self_counter_hit {
+            if self_mech.counter_reflect {
+                // Counter attack like 听桥: deals counter damage scaled to enemy attack power
+                eff_self_dmg = eff_self_dmg.max(enemy_action.dmg_pct.max(35.0));
+            } else if base_self_dmg_pct > 0.0 {
+                eff_self_dmg *= self_mech.counter_power_mult;
+            }
+        }
+        if enemy_action.is_switch {
+            // Incoming bench pet likely resists or absorbs part of the hit
+            eff_self_dmg *= 0.72;
+        }
+        if enemy_action.macro_cat == MacroCategory::Defense {
+            eff_self_dmg *= 1.0 - enemy_action.damage_reduction;
+        }
+        if enemy_counter_hit && enemy_action.counter_interrupt && self_mech.macro_cat != MacroCategory::Defense {
+            eff_self_dmg = 0.0;
+        }
+
+        // Effective Turn-1 damage dealt by enemy
+        let mut eff_enemy_dmg = enemy_action.dmg_pct;
+        if enemy_counter_hit {
+            if enemy_action.counter_reflect && self_mech.macro_cat == MacroCategory::Attack {
+                eff_enemy_dmg = eff_enemy_dmg.max(base_self_dmg_pct * 0.9);
+            } else if eff_enemy_dmg > 0.0 {
+                eff_enemy_dmg *= enemy_action.counter_power_mult;
+            }
+        }
+        if self_mech.macro_cat == MacroCategory::Defense {
+            eff_enemy_dmg *= 1.0 - self_mech.damage_reduction;
+        }
+        if self_counter_hit && self_mech.counter_interrupt {
+            eff_enemy_dmg = 0.0;
+        }
+
+        let self_score_branch = |self_goes_first: bool| -> f64 {
+            let mut e_hp = enemy_hp_pct;
+            let mut s_hp = self_hp_pct;
+
+            if self_goes_first {
+                e_hp -= eff_self_dmg;
+                if e_hp > 0.0 {
+                    s_hp -= eff_enemy_dmg;
+                }
+            } else {
+                s_hp -= eff_enemy_dmg;
+                if s_hp > 0.0 {
+                    e_hp -= eff_self_dmg;
+                }
+            }
+
+            // Heal / status / dispel / switch utility (only if surviving or acting)
+            let mut utility_bonus = 0.0;
+            let acted = self_goes_first || s_hp > 0.0;
+            if acted {
+                if self_mech.is_heal && self_hp_pct < 85.0 {
+                    let heal_gain = (100.0 - self_hp_pct).min(24.0);
+                    s_hp = (s_hp + heal_gain * 0.6).min(100.0);
+                    utility_bonus += heal_gain * 0.45;
+                }
+                if self_sk.tags.iter().any(|t| t == "speed_boost") {
+                    if self_spd <= enemy_spd_range.1 {
+                        utility_bonus += 24.0;
+                    } else {
+                        utility_bonus += 6.0;
+                    }
+                    if self_counter_hit {
+                        utility_bonus += 14.0;
+                    }
+                } else if self_sk.tags.iter().any(|t| t == "combo_setup") {
+                    utility_bonus += if self_hp_pct >= 65.0 && enemy_hp_pct >= 60.0 {
+                        24.0
+                    } else {
+                        8.0
+                    };
+                } else if self_mech.macro_cat == MacroCategory::Status {
+                    utility_bonus += 12.0;
+                    if self_mech.is_dispel_mark || self_mech.is_dispel_buff {
+                        utility_bonus += 8.0;
+                    }
+                }
+                if self_counter_hit {
+                    utility_bonus += 22.0;
+                }
+                if self_mech.is_switch_out {
+                    utility_bonus += 8.0;
+                }
+            }
+
+            if enemy_counter_hit {
+                utility_bonus -= 22.0;
+            }
+
+            // Terminal KO bonuses
+            if e_hp <= 0.0 && s_hp > 0.0 {
+                return 145.0 - self_cost as f64 * 2.0 + (s_hp * 0.25);
+            }
+            if s_hp <= 0.0 && e_hp > 0.0 {
+                return -110.0 - e_hp * 0.2;
+            }
+            if e_hp <= 0.0 && s_hp <= 0.0 {
+                return 10.0;
+            }
+
+            // Turn-2 Expectimax lookahead when both survive
+            let net_hp_swing = (enemy_hp_pct - e_hp) - (self_hp_pct - s_hp) * 0.85;
+            let self_en_t2 = (self_energy - self_cost + 2).min(10);
+            let mut t2_bonus = 0.0;
+
+            let can_t2_ko = self_en_t2 >= 1 && e_hp <= best_t2_dmg_pct * 0.95;
+            let enemy_def_will_cd = enemy_action.macro_cat == MacroCategory::Defense;
+            if can_t2_ko {
+                let speed_clean = if self_spd > enemy_spd_range.1 {
+                    1.0
+                } else if self_spd >= enemy_spd_range.0 {
+                    0.6
+                } else {
+                    0.3
+                };
+                let cd_bonus = if enemy_def_will_cd { 14.0 } else { 0.0 };
+                t2_bonus += 28.0 * speed_clean + cd_bonus;
+            }
+
+            // Risk that enemy finishes self on Turn 2
+            if enemy_action.dmg_pct > 0.0 && s_hp <= enemy_action.dmg_pct {
+                t2_bonus -= 22.0;
+            }
+
+            net_hp_swing + utility_bonus + t2_bonus - self_cost as f64 * 3.0
+        };
+
+        if (p_self_first - 1.0).abs() < 1e-6 {
+            self_score_branch(true)
+        } else if p_self_first.abs() < 1e-6 {
+            self_score_branch(false)
+        } else {
+            p_self_first * self_score_branch(true)
+                + (1.0 - p_self_first) * self_score_branch(false)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_skill_expectimax(
+        kb: &KnowledgeBase,
+        slot_state: &SkillSlotState,
+        self_pet: &PetData,
+        enemy_pet: &PetData,
+        level: i32,
+        self_stats: &HashMap<String, i32>,
+        enemy_stats: &HashMap<String, i32>,
+        self_hp_pct: f64,
+        enemy_hp_cur: i32,
+        enemy_hp_pct: f64,
+        self_energy: i32,
+        self_spd: i32,
+        enemy_spd_range: (i32, i32),
+        best_t2_dmg_pct: f64,
+        enemy_defense_on_cd: bool,
+        enemy_actions: &[EnemyAction],
+    ) -> SkillEvaluation {
+        let lookup = if !slot_state.name.is_empty() {
+            &slot_state.name
+        } else {
+            &slot_state.raw_name
+        };
+        let sk = kb
+            .get_skill(lookup)
+            .cloned()
+            .unwrap_or_else(|| unknown_skill(slot_state));
+        let cost = slot_state.cost.unwrap_or(sk.cost);
+        let affordable = cost <= self_energy;
+        let live_power = slot_state.live_power.or(sk.power);
+
+        if !affordable {
+            return SkillEvaluation {
+                slot: slot_state.slot,
+                name: sk.name,
+                skill_type: sk.skill_type,
+                category: sk.category,
+                cost,
+                live_power,
+                affordable: false,
+                score: -100.0,
+                expected_ev: Some(-100.0),
+                worst_case_score: Some(-100.0),
+                type_mult: None,
+                damage: None,
+                reason: format!("能量不足（需要 {cost}，当前 {self_energy}）"),
+            };
+        }
+
+        let mech = SkillMechanics::from_skill(&sk);
+        let dmg = calculate_damage(
+            self_pet,
+            enemy_pet,
+            &sk,
+            live_power,
+            level,
+            kb,
+            self_stats,
+            enemy_stats,
+            Some(enemy_hp_cur),
+        );
+
+        let mut ev = 0.0;
+        let mut worst_major = f64::INFINITY;
+        let mut worst_any = f64::INFINITY;
+        for ea in enemy_actions {
+            let payoff = Self::evaluate_pair_expectimax(
+                &sk,
+                &mech,
+                dmg.as_ref(),
+                self_hp_pct,
+                enemy_hp_pct,
+                self_energy,
+                cost,
+                self_spd,
+                enemy_spd_range,
+                best_t2_dmg_pct,
+                ea,
+            );
+            ev += ea.prob * payoff;
+            if ea.prob >= 0.12 && payoff < worst_major {
+                worst_major = payoff;
+            }
+            if payoff < worst_any {
+                worst_any = payoff;
+            }
+        }
+        let worst_case = if worst_major.is_finite() {
+            worst_major
+        } else if worst_any.is_finite() {
+            worst_any
+        } else {
+            ev
+        };
+
+        let mut score = 0.72 * ev + 0.28 * worst_case;
+        if dmg.as_ref().is_some_and(|d| d.is_ko_guaranteed) {
+            score += 35.0;
+        } else if dmg.as_ref().is_some_and(|d| d.is_ko_possible) {
+            score += 14.0;
+        }
+        if enemy_defense_on_cd && mech.macro_cat == MacroCategory::Attack {
+            score += 8.0;
+        }
+
+        let ev_r = (ev * 10.0).round() / 10.0;
+        let worst_r = (worst_case * 10.0).round() / 10.0;
+        let score_r = (score * 10.0).round() / 10.0;
+
+        let reason = if let Some(d) = &dmg {
+            if d.is_ko_guaranteed {
+                format!(
+                    "必杀斩杀！{}~{}% ({}x) · EV {:+.1} / 保底 {:+.1}",
+                    d.min_pct, d.max_pct, d.type_mult, ev_r, worst_r
+                )
+            } else if d.is_ko_possible {
+                format!(
+                    "高伤斩杀线 {}~{}% ({}x) · EV {:+.1} / 保底 {:+.1}",
+                    d.min_pct, d.max_pct, d.type_mult, ev_r, worst_r
+                )
+            } else {
+                let mut extras = Vec::new();
+                if mech.priority > 0 {
+                    extras.push(format!("先手+{}", mech.priority));
+                }
+                if let Some(ct) = mech.counter_target {
+                    extras.push(match ct {
+                        MacroCategory::Attack => "应对攻击".to_string(),
+                        MacroCategory::Defense => "应对防御".to_string(),
+                        MacroCategory::Status => "应对状态".to_string(),
+                        MacroCategory::SwitchOrGather => String::new(),
+                    });
+                }
+                if enemy_defense_on_cd {
+                    extras.push("敌方防御CD".to_string());
+                }
+                let tag_str = if extras.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", extras.join("/"))
+                };
+                format!(
+                    "预估 {}~{}% ({}x){tag_str} · EV {:+.1} / 保底 {:+.1}",
+                    d.min_pct, d.max_pct, d.type_mult, ev_r, worst_r
+                )
+            }
+        } else if mech.macro_cat == MacroCategory::Defense {
+            let ct_note = match mech.counter_target {
+                Some(MacroCategory::Attack) => "应对攻击必先手反制",
+                Some(MacroCategory::Status) => "应对状态必先手",
+                _ => "减伤防爆发/保血线",
+            };
+            format!("{ct_note} · EV {:+.1} / 保底 {:+.1}", ev_r, worst_r)
+        } else if sk.tags.iter().any(|t| t == "speed_boost") {
+            let spd_note = if self_spd <= enemy_spd_range.1 {
+                "抢先手权/防抓防御"
+            } else {
+                "巩固速度优势"
+            };
+            format!("{spd_note} · EV {:+.1} / 保底 {:+.1}", ev_r, worst_r)
+        } else {
+            let base_desc = if sk.effect_summary.is_empty() {
+                "功能性状态技"
+            } else {
+                &sk.effect_summary
+            };
+            format!("{base_desc} · EV {:+.1} / 保底 {:+.1}", ev_r, worst_r)
+        };
+
+        SkillEvaluation {
+            slot: slot_state.slot,
+            name: sk.name,
+            skill_type: sk.skill_type,
+            category: sk.category,
+            cost,
+            live_power,
+            affordable: true,
+            score: score_r,
+            expected_ev: Some(ev_r),
+            worst_case_score: Some(worst_r),
+            type_mult: dmg.as_ref().map(|d| d.type_mult),
+            damage: dmg,
+            reason,
+        }
+    }
+
+    fn build_tactical_notes(
+        state: &BattleState,
+        enemy_actions: &[EnemyAction],
+        self_disadvantaged: bool,
+        inferred_sets: &[InferredSet],
+        evals: &[SkillEvaluation],
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        if state.enemy_defense_on_cd {
+            notes.push("敌方上回合已交防御技能，本回合处于防御 CD 空窗期，可优先高伤输出或强化。".to_string());
+        } else if let Some(def_act) = enemy_actions
+            .iter()
+            .find(|a| a.macro_cat == MacroCategory::Defense && a.prob >= 0.15)
+        {
+            let warn = if def_act.counter_target == Some(MacroCategory::Attack) {
+                format!(
+                    "警惕：敌方可能留有 [{}]（应对攻击反击，概率约 {:.0}%），可用高收益状态技或联防试探。",
+                    def_act.name,
+                    def_act.prob * 100.0
+                )
+            } else {
+                format!(
+                    "敌方尚未交防御，警惕 [{}]（约 {:.0}% 概率减伤拖回合）。",
+                    def_act.name,
+                    def_act.prob * 100.0
+                )
+            };
+            notes.push(warn);
+        }
+
+        if enemy_actions
+            .iter()
+            .any(|a| a.counter_target == Some(MacroCategory::Status) && a.counter_interrupt)
+        {
+            notes.push("警惕敌方带有应对状态打断技（如截拳/抓状态），盲目强化易被打断。".to_string());
+        }
+
+        if self_disadvantaged {
+            notes.push("属性劣势局：优先考虑联防换宠（绝对先手）或利用「愿力强化」逆属性打击。".to_string());
+        }
+
+        if let Some(top_ev) = evals.first().filter(|e| e.affordable) {
+            if let (Some(ev), Some(worst)) = (top_ev.expected_ev, top_ev.worst_case_score) {
+                if ev - worst >= 70.0 {
+                    notes.push(format!(
+                        "风险提示：[{}] 期望高但被反制风险大（EV {:+.1} vs 保底 {:+.1}），注意防应对。",
+                        top_ev.name, ev, worst
+                    ));
+                }
+            }
+        }
+
+        if notes.is_empty() && !inferred_sets.is_empty() {
+            notes.push("建议结合「敌方已暴露技能」收敛博弈矩阵权重，优先打高保底收益招式。".to_string());
+        }
+        notes
     }
 
     fn compute_switch_recommendations(
@@ -333,13 +1160,19 @@ impl TacticalAdvisor {
                 .fold(0.0_f64, f64::max);
 
             let mut score: f64 = 40.0;
-            if def_mult <= 0.5 {
+            if def_mult <= 0.25 {
+                score += 42.0;
+            } else if def_mult <= 0.5 {
                 score += 32.0;
+            } else if def_mult >= 3.0 {
+                score -= 36.0;
             } else if def_mult >= 2.0 {
                 score -= 28.0;
             }
-            if off_mult >= 2.0 {
-                score += 28.0;
+            if off_mult >= 3.0 {
+                score += 34.0;
+            } else if off_mult >= 2.0 {
+                score += 26.0;
             } else if off_mult <= 0.5 {
                 score -= 12.0;
             }
@@ -388,6 +1221,7 @@ impl TacticalAdvisor {
         candidates
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_enemy_threats(
         kb: &KnowledgeBase,
         enemy_pet: &PetData,
@@ -451,171 +1285,13 @@ impl TacticalAdvisor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn evaluate_skill(
-        kb: &KnowledgeBase,
-        slot_state: &SkillSlotState,
-        self_pet: &PetData,
-        enemy_pet: &PetData,
-        self_stats: &HashMap<String, i32>,
-        enemy_stats: &HashMap<String, i32>,
-        self_hp_cur: i32,
-        enemy_hp_cur: i32,
-        enemy_hp_pct: f64,
-        self_energy: i32,
-        speed_tied_or_slower: bool,
-        threat_ko_risk: bool,
-    ) -> SkillEvaluation {
-        let lookup = if !slot_state.name.is_empty() {
-            &slot_state.name
-        } else {
-            &slot_state.raw_name
-        };
-        let sk = kb
-            .get_skill(lookup)
-            .cloned()
-            .unwrap_or_else(|| unknown_skill(slot_state));
-        let cost = slot_state.cost.unwrap_or(sk.cost);
-        let affordable = cost <= self_energy;
-        let live_power = slot_state.live_power.or(sk.power);
-
-        if !affordable {
-            return SkillEvaluation {
-                slot: slot_state.slot,
-                name: sk.name,
-                skill_type: sk.skill_type,
-                category: sk.category,
-                cost,
-                live_power,
-                affordable: false,
-                score: -100.0,
-                type_mult: None,
-                damage: None,
-                reason: format!("能量不足（需要 {cost}，当前 {self_energy}）"),
-            };
-        }
-
-        if let Some(dmg) = calculate_damage(
-            self_pet,
-            enemy_pet,
-            &sk,
-            live_power,
-            60,
-            kb,
-            self_stats,
-            enemy_stats,
-            Some(enemy_hp_cur),
-        ) {
-            let mut score = dmg.max_pct * 1.1 - cost as f64 * 4.0;
-            let reason = if dmg.is_ko_guaranteed {
-                score += 120.0;
-                format!(
-                    "稳定斩杀！预估 {}~{}（{}~{}%），倍率 {}x",
-                    dmg.min_dmg, dmg.max_dmg, dmg.min_pct, dmg.max_pct, dmg.type_mult
-                )
-            } else if dmg.is_ko_possible {
-                score += 65.0;
-                format!(
-                    "有机会高伤斩杀，预估 {}~{}（{}~{}%）",
-                    dmg.min_dmg, dmg.max_dmg, dmg.min_pct, dmg.max_pct
-                )
-            } else {
-                let eff_bonus = if cost <= 1 && live_power.unwrap_or(0) >= 90 {
-                    15.0
-                } else {
-                    0.0
-                };
-                score += eff_bonus;
-                let boost = if eff_bonus > 0.0 {
-                    "，吃满低费/连击加成"
-                } else {
-                    ""
-                };
-                format!(
-                    "预估伤害 {}~{}（{}~{}%，{}x）{boost}",
-                    dmg.min_dmg, dmg.max_dmg, dmg.min_pct, dmg.max_pct, dmg.type_mult
-                )
-            };
-
-            return SkillEvaluation {
-                slot: slot_state.slot,
-                name: sk.name,
-                skill_type: sk.skill_type,
-                category: sk.category,
-                cost,
-                live_power,
-                affordable: true,
-                score: (score * 10.0).round() / 10.0,
-                type_mult: Some(dmg.type_mult),
-                damage: Some(dmg),
-                reason,
-            };
-        }
-
-        let hp_ratio = self_hp_cur as f64 / self_stats["hp"].max(1) as f64;
-        let (score, reason) = if sk.category == "防御" || sk.tags.iter().any(|t| t == "defense") {
-            let s = 38.0
-                + if threat_ko_risk || hp_ratio < 0.45 {
-                    35.0
-                } else {
-                    10.0
-                }
-                - cost as f64 * 2.0;
-            let r = if threat_ko_risk || hp_ratio < 0.45 {
-                "先手防御拖回合/防敌方爆发".to_string()
-            } else {
-                "可用于防抓先手或试探对手高费爆发".to_string()
-            };
-            (s, r)
-        } else if sk.tags.iter().any(|t| t == "speed_boost") {
-            let s = if speed_tied_or_slower { 62.0 } else { 32.0 }
-                + if enemy_hp_pct >= 70.0 { 8.0 } else { 0.0 }
-                - cost as f64 * 2.0;
-            let r = if speed_tied_or_slower {
-                "抢先手权/同速局提速压制，应对防御还可额外提速".to_string()
-            } else {
-                "我方已具备速度优势，提速优先级次于直接输出".to_string()
-            };
-            (s, r)
-        } else if sk.tags.iter().any(|t| t == "combo_setup") {
-            let ok = hp_ratio >= 0.7 && enemy_hp_pct >= 65.0 && self_energy >= 4;
-            let s = if ok { 58.0 } else { 30.0 } - cost as f64 * 2.0;
-            let r = if hp_ratio >= 0.7 {
-                "我方血量与能量充裕，叠连击提升后续低费爆发".to_string()
-            } else {
-                "残局或低血量下强化风险较高".to_string()
-            };
-            (s, r)
-        } else {
-            let r = if sk.effect_summary.is_empty() {
-                "功能性状态技能".to_string()
-            } else {
-                sk.effect_summary.clone()
-            };
-            (35.0 - cost as f64 * 2.0, r)
-        };
-
-        SkillEvaluation {
-            slot: slot_state.slot,
-            name: sk.name,
-            skill_type: sk.skill_type,
-            category: sk.category,
-            cost,
-            live_power,
-            affordable: true,
-            score: (score * 10.0).round() / 10.0,
-            type_mult: None,
-            damage: None,
-            reason,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn build_hud_badges(
         state: &BattleState,
         evals: &[SkillEvaluation],
         speed_comparison: &str,
         inferred_sets: &[InferredSet],
         switch_recs: &[SwitchCandidate],
+        tactical_notes: &[String],
         self_disadvantaged: bool,
         summary: &str,
         rois: &RoiConfig,
@@ -642,14 +1318,19 @@ impl TacticalAdvisor {
         }
 
         let mut badges = Vec::new();
+        let summary_detail = if state.enemy_defense_on_cd {
+            format!("[敌方防御CD] {summary}")
+        } else {
+            summary.to_string()
+        };
         badges.push(HudBadge {
             id: "summary".to_string(),
             x: 0.50,
             y: 0.035,
             kind: "summary".to_string(),
             rank: None,
-            title: "战术建议".to_string(),
-            detail: summary.to_string(),
+            title: "Expectimax 战术建议".to_string(),
+            detail: summary_detail,
             accent: "best".to_string(),
         });
 
@@ -669,6 +1350,12 @@ impl TacticalAdvisor {
             })
             .unwrap_or_else(|| "暂无主流配置库匹配".to_string());
 
+        let enemy_detail = if let Some(first_note) = tactical_notes.first() {
+            format!("{unrevealed} · {first_note}")
+        } else {
+            unrevealed
+        };
+
         badges.push(HudBadge {
             id: "enemy_intel".to_string(),
             x: 0.76,
@@ -676,8 +1363,12 @@ impl TacticalAdvisor {
             kind: "enemy".to_string(),
             rank: None,
             title: speed_comparison.to_string(),
-            detail: unrevealed,
-            accent: "neutral".to_string(),
+            detail: enemy_detail,
+            accent: if state.enemy_defense_on_cd {
+                "best".to_string()
+            } else {
+                "neutral".to_string()
+            },
         });
 
         if state.scene == BattleScene::BattleAnimation {

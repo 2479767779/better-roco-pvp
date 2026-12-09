@@ -2,44 +2,87 @@ use crate::knowledge::KnowledgeBase;
 use crate::models::{DamageEstimate, PetData, SkillData};
 use std::collections::HashMap;
 
-const STAT_GROWTH_HP_OFFSET: i32 = 110;
-const STAT_GROWTH_OTHER_OFFSET: i32 = 42;
+const PVP_STAR_RATING: i32 = 5;
+const PVP_GROWTH_LEVEL: i32 = 50;
 
-pub fn nature_multipliers(nature: &str) -> HashMap<&'static str, f64> {
+/// Returns additive nature modifiers (`+0.2` boost / `-0.1` penalty at 5★ PVP rules)
+/// covering all 25 standard Roco Kingdom natures.
+pub fn nature_deltas(nature: &str) -> HashMap<&'static str, f64> {
     let mut m = HashMap::new();
     let key = nature.trim();
-    if key.starts_with("胆小") {
-        m.insert("spd", 1.1);
-        m.insert("atk", 0.9);
-    } else if key.starts_with("保守") {
-        m.insert("matk", 1.1);
-        m.insert("atk", 0.9);
-    } else if key.starts_with("爽朗") {
-        m.insert("spd", 1.1);
-        m.insert("matk", 0.9);
-    } else if key.starts_with("固执") {
-        m.insert("atk", 1.1);
-        m.insert("matk", 0.9);
-    } else if key.starts_with("大胆") {
-        m.insert("def", 1.1);
-        m.insert("atk", 0.9);
-    } else if key.starts_with("淘气") {
-        m.insert("def", 1.1);
-        m.insert("matk", 0.9);
-    } else if key.starts_with("温和") || key.starts_with("沉着") {
-        m.insert("mdef", 1.1);
-        m.insert("atk", 0.9);
-    } else if key.starts_with("慎重") {
-        m.insert("mdef", 1.1);
-        m.insert("matk", 0.9);
-    } else if key.starts_with("急躁") {
-        m.insert("spd", 1.1);
-        m.insert("def", 0.9);
-    } else if key.starts_with("天真") {
-        m.insert("spd", 1.1);
-        m.insert("mdef", 0.9);
+
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| key.starts_with(p));
+
+    if starts(&["孤僻"]) {
+        m.insert("atk", 0.2);
+        m.insert("def", -0.1);
+    } else if starts(&["固执"]) {
+        m.insert("atk", 0.2);
+        m.insert("matk", -0.1);
+    } else if starts(&["调皮"]) {
+        m.insert("atk", 0.2);
+        m.insert("mdef", -0.1);
+    } else if starts(&["勇敢"]) {
+        m.insert("atk", 0.2);
+        m.insert("spd", -0.1);
+    } else if starts(&["大胆"]) {
+        m.insert("def", 0.2);
+        m.insert("atk", -0.1);
+    } else if starts(&["淘气"]) {
+        m.insert("def", 0.2);
+        m.insert("matk", -0.1);
+    } else if starts(&["无虑"]) {
+        m.insert("def", 0.2);
+        m.insert("mdef", -0.1);
+    } else if starts(&["悠闲"]) {
+        m.insert("def", 0.2);
+        m.insert("spd", -0.1);
+    } else if starts(&["保守"]) {
+        m.insert("matk", 0.2);
+        m.insert("atk", -0.1);
+    } else if starts(&["稳重"]) {
+        m.insert("matk", 0.2);
+        m.insert("def", -0.1);
+    } else if starts(&["马虎"]) {
+        m.insert("matk", 0.2);
+        m.insert("mdef", -0.1);
+    } else if starts(&["冷静"]) {
+        m.insert("matk", 0.2);
+        m.insert("spd", -0.1);
+    } else if starts(&["沉着", "温和"]) {
+        m.insert("mdef", 0.2);
+        m.insert("atk", -0.1);
+    } else if starts(&["温顺"]) {
+        m.insert("mdef", 0.2);
+        m.insert("def", -0.1);
+    } else if starts(&["慎重"]) {
+        m.insert("mdef", 0.2);
+        m.insert("matk", -0.1);
+    } else if starts(&["狂妄", "自大"]) {
+        m.insert("mdef", 0.2);
+        m.insert("spd", -0.1);
+    } else if starts(&["胆小"]) {
+        m.insert("spd", 0.2);
+        m.insert("atk", -0.1);
+    } else if starts(&["急躁"]) {
+        m.insert("spd", 0.2);
+        m.insert("def", -0.1);
+    } else if starts(&["爽朗", "开朗"]) {
+        m.insert("spd", 0.2);
+        m.insert("matk", -0.1);
+    } else if starts(&["天真"]) {
+        m.insert("spd", 0.2);
+        m.insert("mdef", -0.1);
     }
     m
+}
+
+/// Returns multiplicative nature factors (`1.2` / `0.9` / `1.0`) for stat calculation.
+pub fn nature_multipliers(nature: &str) -> HashMap<&'static str, f64> {
+    nature_deltas(nature)
+        .into_iter()
+        .map(|(k, delta)| (k, 1.0 + delta))
+        .collect()
 }
 
 pub fn ivs_from_list(selected_stats: &[String]) -> HashMap<&'static str, i32> {
@@ -49,18 +92,36 @@ pub fn ivs_from_list(selected_stats: &[String]) -> HashMap<&'static str, i32> {
     }
     for s in selected_stats.iter().take(3) {
         match s.as_str() {
-            "hp" => { map.insert("hp", 10); }
-            "atk" => { map.insert("atk", 10); }
-            "matk" => { map.insert("matk", 10); }
-            "def" => { map.insert("def", 10); }
-            "mdef" => { map.insert("mdef", 10); }
-            "spd" => { map.insert("spd", 10); }
+            "hp" => {
+                map.insert("hp", 10);
+            }
+            "atk" => {
+                map.insert("atk", 10);
+            }
+            "matk" => {
+                map.insert("matk", 10);
+            }
+            "def" => {
+                map.insert("def", 10);
+            }
+            "mdef" => {
+                map.insert("mdef", 10);
+            }
+            "spd" => {
+                map.insert("spd", 10);
+            }
             _ => {}
         }
     }
     map
 }
 
+#[inline]
+fn round_to_int(x: f32) -> i32 {
+    (x + 0.5).floor() as i32
+}
+
+/// Computes Lv60 5★ PVP combat panel stats using the verified Formula v3 stat chain.
 pub fn estimate_stats(
     pet: &PetData,
     level: i32,
@@ -69,8 +130,12 @@ pub fn estimate_stats(
     hp_max_override: Option<i32>,
 ) -> HashMap<String, i32> {
     let base_hp = pet.base_stats.get("hp").copied().unwrap_or(100);
-    let hp_iv = ivs.and_then(|m| m.get("hp").copied()).unwrap_or(10);
-    let mut hp = ((2 * base_hp + hp_iv + 60) * level) / 100 + level + STAT_GROWTH_HP_OFFSET;
+    let hp_iv_raw = ivs.and_then(|m| m.get("hp").copied()).unwrap_or(10);
+    let hp_iv_scaled = hp_iv_raw * (PVP_STAR_RATING + 1);
+    let hp_core = (2 * base_hp + hp_iv_scaled) as f32;
+    let hp_nat = nature_mod.and_then(|m| m.get("hp").copied()).unwrap_or(1.0) as f32;
+    let hp_inner = round_to_int((hp_core / 100.0) * (level + 25) as f32 + (level + 10) as f32) as f32;
+    let mut hp = round_to_int(hp_inner * hp_nat) + 2 * PVP_GROWTH_LEVEL;
     if let Some(ov) = hp_max_override {
         if ov > 0 {
             hp = ov;
@@ -82,11 +147,18 @@ pub fn estimate_stats(
 
     for key in ["atk", "matk", "def", "mdef", "spd"] {
         let base_v = pet.base_stats.get(key).copied().unwrap_or(80);
-        let default_iv = if matches!(key, "spd" | "matk" | "atk") { 10 } else { 0 };
-        let iv = ivs.and_then(|m| m.get(key).copied()).unwrap_or(default_iv);
-        let raw = ((2 * base_v + iv + 35) * level) / 100 + STAT_GROWTH_OTHER_OFFSET;
-        let mult = nature_mod.and_then(|m| m.get(key).copied()).unwrap_or(1.0);
-        stats.insert(key.to_string(), (raw as f64 * mult).round() as i32);
+        let default_iv = if matches!(key, "spd" | "matk" | "atk") {
+            10
+        } else {
+            0
+        };
+        let iv_raw = ivs.and_then(|m| m.get(key).copied()).unwrap_or(default_iv);
+        let iv_scaled = iv_raw * (PVP_STAR_RATING + 1);
+        let core = (2 * base_v + iv_scaled) as f32;
+        let mult = nature_mod.and_then(|m| m.get(key).copied()).unwrap_or(1.0) as f32;
+        let inner = round_to_int((core / 200.0) * (level + 50) as f32 + 10.0) as f32;
+        let val = round_to_int(inner * mult) + PVP_GROWTH_LEVEL;
+        stats.insert(key.to_string(), val);
     }
     stats
 }
@@ -99,12 +171,18 @@ pub fn estimate_speed_range(pet: &PetData, level: i32) -> (i32, i32) {
     let low = estimate_stats(pet, level, Some(&low_nat), Some(&low_iv), None)["spd"];
 
     let mut high_nat = HashMap::new();
-    high_nat.insert("spd", 1.1);
+    high_nat.insert("spd", 1.2);
     let mut high_iv = HashMap::new();
     high_iv.insert("spd", 10);
     let high = estimate_stats(pet, level, Some(&high_nat), Some(&high_iv), None)["spd"];
 
     (low, high)
+}
+
+/// Formula v3 stat stage multiplier: `(1 + atk_up + def_down) / (1 + atk_down + def_up)`.
+pub fn stage_multiplier(atk_up: f64, atk_down: f64, def_up: f64, def_down: f64) -> f64 {
+    (1.0 + atk_up.max(0.0) + def_down.max(0.0))
+        / (1.0 + atk_down.max(0.0) + def_up.max(0.0)).max(0.1)
 }
 
 /// Starfall mark execute formula (from community PVP mechanics: x^2 + 24x - 24).
@@ -116,6 +194,45 @@ pub fn starfall_execute_damage(stacks: u32) -> u32 {
     }
 }
 
+/// Freeze lethal threshold: pet faints strictly when `current_hp < floor(max_hp * 0.05 * stacks)`.
+pub fn freeze_lethal_threshold(max_hp: i32, stacks: u32) -> i32 {
+    if max_hp <= 0 || stacks == 0 {
+        0
+    } else {
+        (max_hp as f64 * 0.05 * stacks as f64).floor() as i32
+    }
+}
+
+/// End-of-turn Poison damage: `floor(max_hp * 0.03 * stacks * type_mult)`.
+pub fn poison_tick_damage(max_hp: i32, stacks: u32, type_mult: f64) -> i32 {
+    if max_hp <= 0 || stacks == 0 {
+        0
+    } else {
+        (max_hp as f64 * 0.03 * stacks as f64 * type_mult).floor() as i32
+    }
+}
+
+/// End-of-turn Burn damage: `floor(max_hp * 0.02 * stacks * type_mult)` (stacks halve afterward).
+pub fn burn_tick_damage(max_hp: i32, stacks: u32, type_mult: f64) -> i32 {
+    if max_hp <= 0 || stacks == 0 {
+        0
+    } else {
+        (max_hp as f64 * 0.02 * stacks as f64 * type_mult).floor() as i32
+    }
+}
+
+/// End-of-turn Leech/Parasite drain damage: `floor(max_hp * 0.02 * stacks)`.
+pub fn leech_tick_damage(max_hp: i32, stacks: u32) -> i32 {
+    if max_hp <= 0 || stacks == 0 {
+        0
+    } else {
+        (max_hp as f64 * 0.02 * stacks as f64).floor() as i32
+    }
+}
+
+/// Formula v3 damage estimation.
+/// When `live_power` is `Some(_)`, the in-game skill card already includes 1.25x STAB and trait boosts,
+/// so `stab` is set to `1.0` to avoid double counting.
 pub fn calculate_damage(
     attacker: &PetData,
     defender: &PetData,
@@ -144,22 +261,22 @@ pub fn calculate_damage(
         )
     };
 
-    let stab = if attacker.types.iter().any(|t| t == &skill.skill_type) {
+    let stab = if live_power.is_some() {
+        1.0
+    } else if attacker.types.iter().any(|t| t == &skill.skill_type) {
         1.25
     } else {
         1.0
     };
     let type_mult = kb.type_multiplier(&skill.skill_type, &defender.types);
 
-    let base_dmg = (((2.0 * level as f64 / 5.0 + 2.0)
-        * effective_power as f64
-        * (atk_val / def_val))
-        / 50.0)
-        + 2.0;
-    let modified = base_dmg * stab * type_mult * skill.hits.max(1) as f64;
+    // Formula v3: level_coeff = (level * 45 / 100 + 10) / 41 (Lv60 -> 37/41)
+    let level_coeff = (level as f64 * 0.45 + 10.0) / 41.0;
+    let display_power = effective_power as f64 * stab * type_mult;
+    let raw_dmg = (atk_val * display_power * level_coeff / def_val) * skill.hits.max(1) as f64;
 
-    let min_dmg = (modified * 0.85).floor().max(1.0) as i32;
-    let max_dmg = (modified * 1.00).floor().max(1.0) as i32;
+    let min_dmg = (raw_dmg * 0.92).floor().max(1.0) as i32;
+    let max_dmg = ((raw_dmg * 1.08).floor().max(1.0) as i32).max(min_dmg);
 
     let target_max_hp = defender_stats.get("hp").copied().unwrap_or(360).max(1);
     let target_cur_hp = defender_hp_current.unwrap_or(target_max_hp);
