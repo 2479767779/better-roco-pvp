@@ -186,6 +186,10 @@ body {
   border-color: rgba(245, 158, 11, 0.8);
 }
 
+.hud-badge.switch {
+  transform: translate(0, -100%);
+}
+
 .hud-badge-title {
   font-size: 12px;
   font-weight: 700;

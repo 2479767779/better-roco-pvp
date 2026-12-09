@@ -12,6 +12,8 @@ pub struct PetData {
     #[serde(default)]
     pub traits: Vec<String>,
     #[serde(default)]
+    pub evo_chain: String,
+    #[serde(default)]
     pub notes: String,
 }
 
@@ -40,6 +42,18 @@ fn default_hits() -> i32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbilityData {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarkData {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaSetEntry {
     pub set_name: String,
     pub popularity: f64,
@@ -56,10 +70,39 @@ pub struct MetaSetEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RoiBox {
-    pub box_coords: [f32; 4],
+pub struct TeamPetBuild {
+    pub pet_name: String,
+    #[serde(default = "default_nature")]
+    pub nature: String,
     #[serde(default)]
-    pub angle: f32,
+    pub ivs: Vec<String>, // up to 3 stat keys e.g. ["hp", "matk", "spd"]
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub bloodline: String,
+    #[serde(default)]
+    pub is_boss_form: bool,
+}
+
+fn default_nature() -> String {
+    "平衡".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserTeamConfig {
+    pub team_name: String,
+    pub slots: Vec<TeamPetBuild>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwitchCandidate {
+    pub pet_name: String,
+    pub types: Vec<String>,
+    pub defensive_mult: f64,
+    pub offensive_mult: f64,
+    pub speed_est: i32,
+    pub score: f64,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,7 +227,7 @@ pub struct HudBadge {
     pub id: String,
     pub x: f32,
     pub y: f32,
-    pub kind: String, // "skill" | "enemy" | "summary"
+    pub kind: String, // "skill" | "enemy" | "summary" | "switch"
     pub rank: Option<usize>,
     pub title: String,
     pub detail: String,
@@ -204,6 +247,7 @@ pub struct BattleAdvice {
     pub inferred_sets: Vec<InferredSet>,
     pub enemy_top_threats: Vec<EnemyThreat>,
     pub skill_evaluations: Vec<SkillEvaluation>,
+    pub switch_recommendations: Vec<SwitchCandidate>,
     pub summary: String,
 }
 

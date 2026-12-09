@@ -1,8 +1,10 @@
-use crate::damage::{calculate_damage, estimate_speed_range, estimate_stats};
+use crate::damage::{
+    calculate_damage, estimate_speed_range, estimate_stats, ivs_from_list, nature_multipliers,
+};
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
     BattleAdvice, BattleState, EnemyThreat, HudBadge, InferredSet, PetData, RoiConfig, SkillData,
-    SkillEvaluation, SkillSlotState,
+    SkillEvaluation, SkillSlotState, SwitchCandidate, UserTeamConfig,
 };
 use std::collections::HashMap;
 
@@ -29,6 +31,7 @@ fn unknown_pet(name: &str) -> PetData {
         types: vec!["普通".to_string()],
         base_stats,
         traits: vec![],
+        evo_chain: String::new(),
         notes: String::new(),
     }
 }
@@ -66,6 +69,7 @@ impl TacticalAdvisor {
         kb: &KnowledgeBase,
         state: &BattleState,
         rois: &RoiConfig,
+        user_team: Option<&UserTeamConfig>,
     ) -> (BattleAdvice, Vec<HudBadge>) {
         let self_name_raw = if !state.self_unit.name.is_empty() {
             &state.self_unit.name
@@ -98,12 +102,27 @@ impl TacticalAdvisor {
             60
         };
 
-        let mut self_nat = HashMap::new();
-        self_nat.insert("spd", 1.1);
-        let mut self_iv = HashMap::new();
-        self_iv.insert("hp", 10);
-        self_iv.insert("matk", 10);
-        self_iv.insert("spd", 10);
+        // Check user_team for exact build of active pet
+        let active_build = user_team.and_then(|team| {
+            team.slots.iter().find(|s| {
+                kb.match_pet(&s.pet_name)
+                    .map(|canon| canon == self_pet.name)
+                    .unwrap_or(false)
+            })
+        });
+
+        let (self_nat, self_iv) = if let Some(b) = active_build {
+            (nature_multipliers(&b.nature), ivs_from_list(&b.ivs))
+        } else {
+            let mut n = HashMap::new();
+            n.insert("spd", 1.1);
+            let mut iv = HashMap::new();
+            iv.insert("hp", 10);
+            iv.insert("matk", 10);
+            iv.insert("spd", 10);
+            (n, iv)
+        };
+
         let self_stats = estimate_stats(
             &self_pet,
             level,
@@ -127,22 +146,23 @@ impl TacticalAdvisor {
         let self_spd = self_stats["spd"];
         let speed_comparison = if self_spd > enemy_spd_range.1 {
             format!(
-                "我方明显先手（预估 {self_spd} vs 敌方 {}~{}）",
-                enemy_spd_range.0, enemy_spd_range.1
+                "我方明显先手（{} vs 敌方 {}~{}）",
+                self_spd, enemy_spd_range.0, enemy_spd_range.1
             )
         } else if self_spd < enemy_spd_range.0 {
             format!(
-                "我方后手劣势（预估 {self_spd} vs 敌方 {}~{}）",
-                enemy_spd_range.0, enemy_spd_range.1
+                "我方后手劣势（{} vs 敌方 {}~{}）",
+                self_spd, enemy_spd_range.0, enemy_spd_range.1
             )
         } else {
             format!(
-                "同速/性格博弈区（预估 {self_spd} vs 敌方 {}~{}）",
-                enemy_spd_range.0, enemy_spd_range.1
+                "同速/性格博弈区（{} vs 敌方 {}~{}）",
+                self_spd, enemy_spd_range.0, enemy_spd_range.1
             )
         };
 
         let mut matchup_notes = Vec::new();
+        let mut self_disadvantaged = false;
         for t in &self_pet.types {
             let m = kb.type_multiplier(t, &enemy_pet.types);
             if m >= 2.0 {
@@ -157,6 +177,7 @@ impl TacticalAdvisor {
         for t in &enemy_pet.types {
             let m = kb.type_multiplier(t, &self_pet.types);
             if m >= 2.0 {
+                self_disadvantaged = true;
                 matchup_notes.push(format!("警惕：敌方[{t}]本系技能对我方 {m}x 克制"));
             }
         }
@@ -207,8 +228,28 @@ impl TacticalAdvisor {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
+        let switch_recommendations = Self::compute_switch_recommendations(
+            kb,
+            &self_pet,
+            &enemy_pet,
+            enemy_level,
+            &inferred_sets,
+            user_team,
+        );
+
         let summary = if let Some(best) = evals.first().filter(|e| e.affordable) {
-            format!("首推 [{}] {}（耗能 {}）：{}", best.slot, best.name, best.cost, best.reason)
+            if self_disadvantaged {
+                if let Some(top_sw) = switch_recommendations.first().filter(|s| s.score >= 65.0) {
+                    format!(
+                        "对位劣势！可切 [{}] 联防（{}），或出 [{}] {}",
+                        top_sw.pet_name, top_sw.reason, best.slot, best.name
+                    )
+                } else {
+                    format!("首推 [{}] {}（耗能 {}）：{}", best.slot, best.name, best.cost, best.reason)
+                }
+            } else {
+                format!("首推 [{}] {}（耗能 {}）：{}", best.slot, best.name, best.cost, best.reason)
+            }
         } else {
             "当前能量不足或技能未完整识别，建议聚能或观察敌方动作。".to_string()
         };
@@ -217,6 +258,8 @@ impl TacticalAdvisor {
             &evals,
             &speed_comparison,
             &inferred_sets,
+            &switch_recommendations,
+            self_disadvantaged,
             &summary,
             rois,
         );
@@ -233,10 +276,115 @@ impl TacticalAdvisor {
             inferred_sets,
             enemy_top_threats,
             skill_evaluations: evals,
+            switch_recommendations,
             summary,
         };
 
         (advice, hud_badges)
+    }
+
+    fn compute_switch_recommendations(
+        kb: &KnowledgeBase,
+        active_self: &PetData,
+        enemy_pet: &PetData,
+        enemy_level: i32,
+        inferred_sets: &[InferredSet],
+        user_team: Option<&UserTeamConfig>,
+    ) -> Vec<SwitchCandidate> {
+        let Some(team) = user_team else {
+            return Vec::new();
+        };
+
+        let has_switch_punish = inferred_sets
+            .iter()
+            .take(2)
+            .any(|s| s.skills.iter().any(|sk| sk == "当头棒喝"));
+        let enemy_spd_mid = {
+            let (l, h) = estimate_speed_range(enemy_pet, enemy_level);
+            (l + h) / 2
+        };
+
+        let mut candidates = Vec::new();
+        for slot in &team.slots {
+            let Some(pet) = kb.get_pet(&slot.pet_name) else {
+                continue;
+            };
+            if pet.name == active_self.name {
+                continue;
+            }
+            let nat = nature_multipliers(&slot.nature);
+            let ivs = ivs_from_list(&slot.ivs);
+            let stats = estimate_stats(pet, 60, Some(&nat), Some(&ivs), None);
+            let spd = stats["spd"];
+
+            // Defensive mult: worst multiplier taken from enemy STAB types
+            let def_mult = enemy_pet
+                .types
+                .iter()
+                .map(|et| kb.type_multiplier(et, &pet.types))
+                .fold(0.0_f64, f64::max);
+
+            // Offensive mult: best multiplier dealt by candidate's STAB types
+            let off_mult = pet
+                .types
+                .iter()
+                .map(|st| kb.type_multiplier(st, &enemy_pet.types))
+                .fold(0.0_f64, f64::max);
+
+            let mut score: f64 = 40.0;
+            if def_mult <= 0.5 {
+                score += 32.0;
+            } else if def_mult >= 2.0 {
+                score -= 28.0;
+            }
+            if off_mult >= 2.0 {
+                score += 28.0;
+            } else if off_mult <= 0.5 {
+                score -= 12.0;
+            }
+            if spd > enemy_spd_mid {
+                score += 10.0;
+            }
+            if has_switch_punish {
+                score -= 12.0;
+            }
+
+            let mut reasons = Vec::new();
+            if def_mult <= 0.5 {
+                reasons.push(format!("抗敌本系({def_mult}x)"));
+            } else if def_mult >= 2.0 {
+                reasons.push(format!("易被克制({def_mult}x)"));
+            }
+            if off_mult >= 2.0 {
+                reasons.push(format!("本系{off_mult}x反打"));
+            }
+            if spd > enemy_spd_mid {
+                reasons.push(format!("先手({spd})"));
+            }
+            if has_switch_punish {
+                reasons.push("⚠️防当头棒喝".to_string());
+            }
+            if reasons.is_empty() {
+                reasons.push("均势换防过渡".to_string());
+            }
+
+            candidates.push(SwitchCandidate {
+                pet_name: pet.name.clone(),
+                types: pet.types.clone(),
+                defensive_mult: def_mult,
+                offensive_mult: off_mult,
+                speed_est: spd,
+                score: (score * 10.0).round() / 10.0,
+                reason: reasons.join(" · "),
+            });
+        }
+
+        candidates.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        candidates
     }
 
     fn compute_enemy_threats(
@@ -464,6 +612,8 @@ impl TacticalAdvisor {
         evals: &[SkillEvaluation],
         speed_comparison: &str,
         inferred_sets: &[InferredSet],
+        switch_recs: &[SwitchCandidate],
+        self_disadvantaged: bool,
         summary: &str,
         rois: &RoiConfig,
     ) -> Vec<HudBadge> {
@@ -505,6 +655,22 @@ impl TacticalAdvisor {
             detail: unrevealed,
             accent: "neutral".to_string(),
         });
+
+        if let Some(top_sw) = switch_recs
+            .first()
+            .filter(|s| s.score >= 70.0 || self_disadvantaged)
+        {
+            badges.push(HudBadge {
+                id: "switch_rec".to_string(),
+                x: 0.78,
+                y: 0.86,
+                kind: "switch".to_string(),
+                rank: None,
+                title: format!("换宠联防: {}", top_sw.pet_name),
+                detail: top_sw.reason.clone(),
+                accent: if self_disadvantaged { "ko" } else { "best" }.to_string(),
+            });
+        }
 
         for (idx, ev) in evals.iter().enumerate() {
             let rank = idx + 1;

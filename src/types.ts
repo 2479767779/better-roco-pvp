@@ -76,11 +76,69 @@ export interface EnemyThreat {
   is_ko_possible: boolean;
 }
 
+export interface SwitchCandidate {
+  pet_name: string;
+  types: string[];
+  defensive_mult: number;
+  offensive_mult: number;
+  speed_est: number;
+  score: number;
+  reason: string;
+}
+
+export interface TeamPetBuild {
+  pet_name: string;
+  nature: string;
+  ivs: string[];
+  skills: string[];
+  bloodline: string;
+  is_boss_form: boolean;
+}
+
+export interface UserTeamConfig {
+  team_name: string;
+  slots: TeamPetBuild[];
+}
+
+export interface AbilityData {
+  name: string;
+  description: string;
+}
+
+export interface MarkData {
+  name: string;
+  description: string;
+}
+
+export interface PetData {
+  id: string;
+  name: string;
+  aliases: string[];
+  types: string[];
+  base_stats: Record<string, number>;
+  traits: string[];
+  evo_chain: string;
+  notes: string;
+}
+
+export interface SkillData {
+  name: string;
+  aliases: string[];
+  type: string;
+  category: string;
+  cost: number;
+  power: number | null;
+  priority: number;
+  hits: number;
+  tags: string[];
+  effect_summary: string;
+}
+
 export interface HudBadge {
   id: string;
   x: number;
   y: number;
-  kind: "skill" | "enemy" | "summary" | string;
+  kind: "skill" | "enemy" | "summary" | "switch" | string;
   rank: number | null;
   title: string;
   detail: string;
@@ -99,6 +157,7 @@ export interface BattleAdvice {
   inferred_sets: InferredSet[];
   enemy_top_threats: EnemyThreat[];
   skill_evaluations: SkillEvaluation[];
+  switch_recommendations: SwitchCandidate[];
   summary: string;
 }
 

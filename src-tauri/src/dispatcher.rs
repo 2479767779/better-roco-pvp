@@ -1,6 +1,6 @@
 use crate::advisor::TacticalAdvisor;
 use crate::knowledge::KnowledgeBase;
-use crate::models::AnalysisPayload;
+use crate::models::{AnalysisPayload, UserTeamConfig};
 use crate::vision::capture::{capture_screen_rgb, CaptureRect};
 use crate::vision::parser::BattleScreenParser;
 use crate::vision::stability::FrameStabilityGate;
@@ -18,6 +18,7 @@ pub struct AppEngine {
     pub parser: BattleScreenParser,
     pub project_root: std::path::PathBuf,
     pub observed_skills: Mutex<Vec<String>>,
+    pub user_team: Mutex<UserTeamConfig>,
     pub last_payload: Mutex<Option<AnalysisPayload>>,
     pub live_running: Arc<AtomicBool>,
 }
@@ -45,7 +46,9 @@ impl AppEngine {
             .map(|s| self.kb.match_skill(&s).unwrap_or(s))
             .collect();
 
-        let (advice, hud_badges) = TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois);
+        let team_guard = self.user_team.lock().ok().map(|g| g.clone());
+        let (advice, hud_badges) =
+            TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois, team_guard.as_ref());
         let latency_ms = t0.elapsed().as_millis() as u64;
         let payload = AnalysisPayload {
             state,

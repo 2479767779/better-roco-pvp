@@ -3,6 +3,7 @@ pub mod damage;
 pub mod dispatcher;
 pub mod knowledge;
 pub mod models;
+pub mod team;
 pub mod vision;
 
 #[cfg(test)]
@@ -11,7 +12,7 @@ mod tests;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use dispatcher::{align_hud_to_rect, spawn_live_loop, AppEngine};
 use knowledge::{resolve_project_root, KnowledgeBase};
-use models::{AnalysisPayload, PetData};
+use models::{AnalysisPayload, PetData, SkillData, UserTeamConfig};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc, Mutex};
@@ -28,10 +29,137 @@ fn get_knowledge_summary(engine: State<'_, ManagedEngine>) -> serde_json::Value 
     serde_json::json!({
         "types": engine.0.kb.types,
         "type_chart": engine.0.kb.type_chart,
-        "pets": pets,
+        "pets": pets.iter().take(40).collect::<Vec<_>>(),
+        "pet_names": pets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        "pet_count": engine.0.kb.pets.len(),
         "skill_count": engine.0.kb.skills.len(),
+        "ability_count": engine.0.kb.abilities.len(),
+        "mark_count": engine.0.kb.marks.len(),
+        "abilities": engine.0.kb.abilities,
+        "marks": engine.0.kb.marks,
         "meta_set_pets": engine.0.kb.meta_sets.keys().collect::<Vec<_>>(),
     })
+}
+
+#[tauri::command]
+fn search_dex(
+    engine: State<'_, ManagedEngine>,
+    query: String,
+    limit: Option<usize>,
+) -> serde_json::Value {
+    let q = query.trim().to_lowercase();
+    let max_items = limit.unwrap_or(40).clamp(1, 100);
+
+    let mut pets: Vec<&PetData> = engine
+        .0
+        .kb
+        .pets
+        .values()
+        .filter(|p| {
+            q.is_empty()
+                || p.name.to_lowercase().contains(&q)
+                || p.types.iter().any(|t| t.to_lowercase().contains(&q))
+                || p.aliases.iter().any(|a| a.to_lowercase().contains(&q))
+        })
+        .collect();
+    pets.sort_by(|a, b| a.name.cmp(&b.name));
+    pets.truncate(max_items);
+
+    let mut skills: Vec<&SkillData> = engine
+        .0
+        .kb
+        .skills
+        .values()
+        .filter(|s| {
+            q.is_empty()
+                || s.name.to_lowercase().contains(&q)
+                || s.skill_type.to_lowercase().contains(&q)
+                || s.effect_summary.to_lowercase().contains(&q)
+        })
+        .collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.truncate(max_items);
+
+    serde_json::json!({
+        "pets": pets,
+        "skills": skills,
+    })
+}
+
+#[tauri::command]
+fn get_pet_detail(
+    engine: State<'_, ManagedEngine>,
+    pet_name: String,
+) -> Result<serde_json::Value, String> {
+    let pet = engine
+        .0
+        .kb
+        .get_pet(&pet_name)
+        .ok_or_else(|| format!("未找到精灵: {pet_name}"))?;
+    let mut learnset: Vec<&SkillData> = engine
+        .0
+        .kb
+        .pet_learnsets
+        .get(&pet.name)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|sn| engine.0.kb.skills.get(sn))
+                .collect()
+        })
+        .unwrap_or_default();
+    learnset.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
+    let meta_sets = engine
+        .0
+        .kb
+        .meta_sets
+        .get(&pet.name)
+        .cloned()
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "pet": pet,
+        "learnset": learnset,
+        "meta_sets": meta_sets,
+    }))
+}
+
+#[tauri::command]
+fn get_user_team(engine: State<'_, ManagedEngine>) -> UserTeamConfig {
+    engine
+        .0
+        .user_team
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| team::default_user_team())
+}
+
+#[tauri::command]
+fn save_user_team(
+    app: AppHandle,
+    engine: State<'_, ManagedEngine>,
+    team_cfg: UserTeamConfig,
+) -> Result<Option<AnalysisPayload>, String> {
+    team::save_user_team(&engine.0.project_root, &team_cfg)?;
+    if let Ok(mut g) = engine.0.user_team.lock() {
+        *g = team_cfg.clone();
+    }
+    let prev = engine.0.last_payload.lock().ok().and_then(|g| g.clone());
+    if let Some(mut p) = prev {
+        let (advice, badges) = advisor::TacticalAdvisor::analyze(
+            &engine.0.kb,
+            &p.state,
+            &engine.0.parser.rois,
+            Some(&team_cfg),
+        );
+        p.advice = advice;
+        p.hud_badges = badges;
+        if let Ok(mut lp) = engine.0.last_payload.lock() {
+            *lp = Some(p.clone());
+        }
+        let _ = app.emit("battle-update", &p);
+        return Ok(Some(p));
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -104,10 +232,18 @@ fn set_observed_enemy_skills(
             .filter(|s| !s.trim().is_empty())
             .map(|s| engine.0.kb.match_skill(&s).unwrap_or(s))
             .collect();
-        let (advice, badges) =
-            advisor::TacticalAdvisor::analyze(&engine.0.kb, &p.state, &engine.0.parser.rois);
+        let team_guard = engine.0.user_team.lock().ok().map(|g| g.clone());
+        let (advice, badges) = advisor::TacticalAdvisor::analyze(
+            &engine.0.kb,
+            &p.state,
+            &engine.0.parser.rois,
+            team_guard.as_ref(),
+        );
         p.advice = advice;
         p.hud_badges = badges;
+        if let Ok(mut lp) = engine.0.last_payload.lock() {
+            *lp = Some(p.clone());
+        }
         let _ = app.emit("battle-update", &p);
         return Ok(Some(p));
     }
@@ -164,18 +300,20 @@ fn calc_starfall_damage(stacks: u32) -> u32 {
 pub fn run() {
     let root = resolve_project_root();
     let kb = KnowledgeBase::load_from_dir(&root.join("data"))
-        .expect("Failed to load data/*.json knowledge base");
+        .expect("Failed to load data/roco_world.db or JSON fallback");
     let parser = BattleScreenParser::load(
         &root.join("config").join("rois_16_9.json"),
         &root.join("data").join("models"),
     )
     .expect("Failed to load ROI config or PP-OCRv4 models");
+    let user_team = team::load_user_team(&root);
 
     let engine = Arc::new(AppEngine {
         kb,
         parser,
         project_root: root,
         observed_skills: Mutex::new(Vec::new()),
+        user_team: Mutex::new(user_team),
         last_payload: Mutex::new(None),
         live_running: Arc::new(AtomicBool::new(false)),
     });
@@ -184,6 +322,10 @@ pub fn run() {
         .manage(ManagedEngine(engine))
         .invoke_handler(tauri::generate_handler![
             get_knowledge_summary,
+            search_dex,
+            get_pet_detail,
+            get_user_team,
+            save_user_team,
             detect_game_window,
             get_sample_image_data_url,
             analyze_sample_image,

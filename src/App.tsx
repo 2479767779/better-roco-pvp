@@ -1,24 +1,62 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AnalysisPayload } from "./types";
+import type {
+  AbilityData,
+  AnalysisPayload,
+  MarkData,
+  PetData,
+  SkillData,
+  UserTeamConfig,
+} from "./types";
 
 interface KnowledgeSummary {
   types: string[];
   type_chart: Record<string, Record<string, number>>;
-  pets: Array<{
-    id: string;
-    name: string;
-    types: string[];
-    base_stats: Record<string, number>;
-    traits: string[];
-    notes: string;
-  }>;
+  pets: PetData[];
+  pet_names: string[];
+  pet_count: number;
   skill_count: number;
+  ability_count: number;
+  mark_count: number;
+  abilities: AbilityData[];
+  marks: MarkData[];
 }
 
+interface DexSearchResult {
+  pets: PetData[];
+  skills: SkillData[];
+}
+
+interface PetDetailResult {
+  pet: PetData;
+  learnset: SkillData[];
+  meta_sets: Array<{ set_name: string; popularity: number; skills: string[]; threat_note: string }>;
+}
+
+const NATURES = [
+  "胆小（+速度 -物攻）",
+  "保守（+魔攻 -物攻）",
+  "爽朗（+速度 -魔攻）",
+  "固执（+物攻 -魔攻）",
+  "大胆（+物防 -物攻）",
+  "淘气（+物防 -魔攻）",
+  "温和（+魔防 -物攻）",
+  "慎重（+魔防 -魔攻）",
+  "平衡",
+];
+
+const IV_KEYS: Array<{ key: string; label: string }> = [
+  { key: "hp", label: "生命" },
+  { key: "atk", label: "物攻" },
+  { key: "matk", label: "魔攻" },
+  { key: "def", label: "物防" },
+  { key: "mdef", label: "魔防" },
+  { key: "spd", label: "速度" },
+];
+
 export function App() {
-  const [tab, setTab] = useState<"battle" | "dex">("battle");
+  const [tab, setTab] = useState<"battle" | "team" | "dex">("battle");
   const [payload, setPayload] = useState<AnalysisPayload | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [liveActive, setLiveActive] = useState(false);
@@ -27,14 +65,28 @@ export function App() {
   const [observedInput, setObservedInput] = useState("");
   const [imagePathInput, setImagePathInput] = useState("");
   const [knowledge, setKnowledge] = useState<KnowledgeSummary | null>(null);
+  const [userTeam, setUserTeam] = useState<UserTeamConfig | null>(null);
+  const [teamSaveMsg, setTeamSaveMsg] = useState("");
+
+  const [dexQuery, setDexQuery] = useState("");
+  const [dexResults, setDexResults] = useState<DexSearchResult>({ pets: [], skills: [] });
+  const [selectedPet, setSelectedPet] = useState<PetDetailResult | null>(null);
+
   const [starfallStacks, setStarfallStacks] = useState(5);
   const [starfallDmg, setStarfallDmg] = useState(121);
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     invoke<KnowledgeSummary>("get_knowledge_summary")
-      .then(setKnowledge)
+      .then((res) => {
+        setKnowledge(res);
+        setDexResults({ pets: res.pets, skills: [] });
+      })
       .catch((e) => setErrorMsg(String(e)));
+
+    invoke<UserTeamConfig>("get_user_team")
+      .then(setUserTeam)
+      .catch(() => {});
 
     invoke<string>("get_sample_image_data_url")
       .then(setPreviewUrl)
@@ -138,6 +190,55 @@ export function App() {
     }
   }
 
+  async function handleSaveTeam() {
+    if (!userTeam) return;
+    setTeamSaveMsg("");
+    try {
+      const updated = await invoke<AnalysisPayload | null>("save_user_team", {
+        teamCfg: userTeam,
+      });
+      if (updated) setPayload(updated);
+      setTeamSaveMsg("已保存至 data/user_team.json 并重新计算对局建议");
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  function updateTeamSlot(idx: number, patch: Partial<UserTeamConfig["slots"][number]>) {
+    if (!userTeam) return;
+    const nextSlots = userTeam.slots.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+    setUserTeam({ ...userTeam, slots: nextSlots });
+  }
+
+  function toggleSlotIv(idx: number, statKey: string) {
+    if (!userTeam) return;
+    const cur = userTeam.slots[idx].ivs;
+    if (cur.includes(statKey)) {
+      updateTeamSlot(idx, { ivs: cur.filter((k) => k !== statKey) });
+    } else if (cur.length < 3) {
+      updateTeamSlot(idx, { ivs: [...cur, statKey] });
+    }
+  }
+
+  async function handleDexSearch(q: string) {
+    setDexQuery(q);
+    try {
+      const res = await invoke<DexSearchResult>("search_dex", { query: q, limit: 40 });
+      setDexResults(res);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  async function handleSelectPet(petName: string) {
+    try {
+      const detail = await invoke<PetDetailResult>("get_pet_detail", { petName });
+      setSelectedPet(detail);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
   async function handleStarfallChange(n: number) {
     setStarfallStacks(n);
     try {
@@ -153,7 +254,12 @@ export function App() {
       <aside className="sidebar">
         <div>
           <div className="brand">Better Roco PVP</div>
-          <div className="brand-sub">纯只读视觉战术悬浮助手 · Rust + ONNX</div>
+          <div className="brand-sub">
+            v0.3 ·{" "}
+            {knowledge
+              ? `${knowledge.pet_count} 精灵 · ${knowledge.skill_count} 技能`
+              : "加载中"}
+          </div>
         </div>
 
         <div className="card">
@@ -164,7 +270,7 @@ export function App() {
               className={`btn ${liveActive ? "danger" : ""}`}
               onClick={handleToggleLive}
             >
-              {liveActive ? "停止实时识别" : "开始实时识别 (WGC/BitBlt)"}
+              {liveActive ? "停止实时识别" : "开始实时识别 (BitBlt)"}
             </button>
             <button
               className={`btn ${hudVisible ? "active-good" : "secondary"}`}
@@ -231,10 +337,16 @@ export function App() {
             战术总览 &amp; 叠层预览
           </button>
           <button
+            className={`tab-btn ${tab === "team" ? "active" : ""}`}
+            onClick={() => setTab("team")}
+          >
+            我的 6 宠队伍
+          </button>
+          <button
             className={`tab-btn ${tab === "dex" ? "active" : ""}`}
             onClick={() => setTab("dex")}
           >
-            图鉴数据库 &amp; 星陨公式
+            全量图鉴 &amp; 星陨公式
           </button>
         </div>
 
@@ -253,7 +365,9 @@ export function App() {
                 {previewUrl ? (
                   <img src={previewUrl} alt="PVP 画面预览" />
                 ) : (
-                  <div style={{ padding: 40, color: "#64748b" }}>点击左侧“加载实战示例图”查看叠层效果</div>
+                  <div style={{ padding: 40, color: "#64748b" }}>
+                    点击左侧“加载实战示例图”查看叠层效果
+                  </div>
                 )}
                 {payload?.hud_badges.map((b) => (
                   <div
@@ -278,7 +392,8 @@ export function App() {
                         <b>我方：</b>
                         {payload.advice.self_name} ({payload.advice.self_types.join("/")}) Lv.
                         {payload.state.self_unit.level} · HP{" "}
-                        {payload.state.self_unit.hp_current ?? "?"}/{payload.state.self_unit.hp_max ?? "?"} · 能量 ★
+                        {payload.state.self_unit.hp_current ?? "?"}/
+                        {payload.state.self_unit.hp_max ?? "?"} · 能量 ★
                         {payload.state.self_unit.energy ?? "?"}
                       </div>
                       <div>
@@ -321,35 +436,217 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="card">
-                  <div className="card-title">动作推荐排序：{payload.advice.summary}</div>
-                  {payload.advice.skill_evaluations.map((ev, idx) => (
-                    <div className="skill-row" key={ev.slot}>
-                      <div>
-                        <b>
-                          #{idx + 1} [按键 {ev.slot}] {ev.name}
-                        </b>{" "}
-                        <span className="pill">
-                          {ev.skill_type} · {ev.category} · ★{ev.cost}
-                        </span>
-                        {ev.live_power && (
-                          <span className="pill" style={{ marginLeft: 4 }}>
-                            面板威力 {ev.live_power}
+                <div className="grid-2">
+                  <div className="card">
+                    <div className="card-title">动作推荐排序：{payload.advice.summary}</div>
+                    {payload.advice.skill_evaluations.map((ev, idx) => (
+                      <div className="skill-row" key={ev.slot}>
+                        <div>
+                          <b>
+                            #{idx + 1} [按键 {ev.slot}] {ev.name}
+                          </b>{" "}
+                          <span className="pill">
+                            {ev.skill_type} · {ev.category} · ★{ev.cost}
                           </span>
-                        )}
-                        <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>{ev.reason}</div>
+                          {ev.live_power && (
+                            <span className="pill" style={{ marginLeft: 4 }}>
+                              面板威力 {ev.live_power}
+                            </span>
+                          )}
+                          <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>
+                            {ev.reason}
+                          </div>
+                        </div>
+                        <span className={`pill ${idx === 0 ? "best" : ""}`}>评分 {ev.score}</span>
                       </div>
-                      <span className={`pill ${idx === 0 ? "best" : ""}`}>评分 {ev.score}</span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+
+                  <div className="card">
+                    <div className="card-title">场下联防换宠建议（基于“我的 6 宠队伍”）</div>
+                    {payload.advice.switch_recommendations.length === 0 ? (
+                      <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                        请在“我的 6 宠队伍”中配置队伍以计算换防建议
+                      </div>
+                    ) : (
+                      payload.advice.switch_recommendations.map((sw, idx) => (
+                        <div className="skill-row" key={sw.pet_name}>
+                          <div>
+                            <b>
+                              #{idx + 1} {sw.pet_name}
+                            </b>{" "}
+                            <span className="pill">{sw.types.join("/")}</span>{" "}
+                            <span className="pill">速 {sw.speed_est}</span>
+                            <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>
+                              {sw.reason}
+                            </div>
+                          </div>
+                          <span className={`pill ${idx === 0 && sw.score >= 65 ? "best" : ""}`}>
+                            评分 {sw.score}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </>
             )}
           </>
         )}
 
+        {tab === "team" && userTeam && (
+          <div className="card">
+            <div
+              className="card-title"
+              style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+            >
+              <span>配置我的 6 宠出战队伍（用于精确面板与联防换宠推荐）</span>
+              <button className="btn" onClick={handleSaveTeam}>
+                保存队伍配置并重算
+              </button>
+            </div>
+            {teamSaveMsg && (
+              <div style={{ color: "#4ade80", fontSize: 12, marginBottom: 8 }}>{teamSaveMsg}</div>
+            )}
+            <datalist id="all-pet-names">
+              {knowledge?.pet_names.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+            <div className="grid-2">
+              {userTeam.slots.map((slot, idx) => (
+                <div className="card" key={idx} style={{ background: "#121722" }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                    槽位 {idx + 1}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <input
+                      className="input"
+                      list="all-pet-names"
+                      value={slot.pet_name}
+                      onChange={(e) => updateTeamSlot(idx, { pet_name: e.target.value })}
+                      placeholder="输入或选择精灵"
+                    />
+                    <select
+                      className="input"
+                      value={slot.nature}
+                      onChange={(e) => updateTeamSlot(idx, { nature: e.target.value })}
+                    >
+                      {NATURES.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      marginTop: 8,
+                      fontSize: 12,
+                    }}
+                  >
+                    <span style={{ color: "#94a3b8" }}>10天分(最多3项):</span>
+                    {IV_KEYS.map((iv) => (
+                      <label key={iv.key} style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                        <input
+                          type="checkbox"
+                          checked={slot.ivs.includes(iv.key)}
+                          onChange={() => toggleSlotIv(idx, iv.key)}
+                        />
+                        {iv.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {tab === "dex" && knowledge && (
-          <div className="grid-2">
+          <>
+            <div className="card">
+              <div className="card-title">
+                搜索全量数据库（{knowledge.pet_count} 精灵 · {knowledge.skill_count} 技能 ·{" "}
+                {knowledge.ability_count} 特性 · {knowledge.mark_count} 印记）
+              </div>
+              <input
+                className="input"
+                value={dexQuery}
+                onChange={(e) => handleDexSearch(e.target.value)}
+                placeholder="输入精灵名、技能名或属性（如: 迪莫、鸭吉吉、电、当头棒喝）..."
+              />
+            </div>
+
+            <div className="grid-2">
+              <div className="card">
+                <div className="card-title">精灵匹配结果（点击查看可学技能池）</div>
+                <div style={{ maxHeight: 340, overflowY: "auto", fontSize: 12 }}>
+                  {dexResults.pets.map((p) => (
+                    <div
+                      key={p.id}
+                      onClick={() => handleSelectPet(p.name)}
+                      style={{
+                        padding: "6px 8px",
+                        borderBottom: "1px solid #222a3a",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <b>{p.name}</b> ({p.types.join("/")}) · 生命{p.base_stats.hp}/物攻
+                      {p.base_stats.atk}/魔攻{p.base_stats.matk}/速度{p.base_stats.spd}
+                      {p.traits.length > 0 && (
+                        <div style={{ color: "#93c5fd" }}>特性: {p.traits.join(" / ")}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-title">
+                  {selectedPet
+                    ? `${selectedPet.pet.name} · 可学技能 (${selectedPet.learnset.length})`
+                    : "技能匹配与印记 / 星陨工具"}
+                </div>
+                {selectedPet ? (
+                  <div style={{ maxHeight: 340, overflowY: "auto", fontSize: 12 }}>
+                    <div style={{ marginBottom: 8, color: "#cbd5e1" }}>
+                      {selectedPet.pet.evo_chain && `进化链: ${selectedPet.pet.evo_chain} · `}
+                      {selectedPet.pet.notes}
+                    </div>
+                    {selectedPet.learnset.map((sk) => (
+                      <div key={sk.name} style={{ padding: "4px 0", borderBottom: "1px solid #1e2534" }}>
+                        <b>{sk.name}</b> ({sk.type} · {sk.category} · ★{sk.cost}
+                        {sk.power ? ` · 威力${sk.power}` : ""})
+                        <div style={{ color: "#94a3b8" }}>{sk.effect_summary}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ maxHeight: 340, overflowY: "auto", fontSize: 12 }}>
+                    {dexResults.skills.length > 0 ? (
+                      dexResults.skills.map((sk) => (
+                        <div key={sk.name} style={{ padding: "5px 0", borderBottom: "1px solid #222a3a" }}>
+                          <b>{sk.name}</b> ({sk.type} · {sk.category} · ★{sk.cost}
+                          {sk.power ? ` · 威力${sk.power}` : ""})
+                          <div style={{ color: "#94a3b8" }}>{sk.effect_summary}</div>
+                        </div>
+                      ))
+                    ) : (
+                      knowledge.marks.map((m) => (
+                        <div key={m.name} style={{ padding: "5px 0", borderBottom: "1px solid #222a3a" }}>
+                          <b>{m.name}</b>：{m.description}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="card">
               <div className="card-title">星陨印记斩杀计算 (x² + 24x - 24)</div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -365,31 +662,8 @@ export function App() {
                   {starfallStacks} 层 → 固定引爆伤害 {starfallDmg}
                 </b>
               </div>
-              <div className="card-title" style={{ marginTop: 14 }}>
-                已内置 18 属性 ({knowledge.types.length}) &amp; 技能库 ({knowledge.skill_count})
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {knowledge.types.map((t) => (
-                  <span key={t} className="pill">
-                    {t}
-                  </span>
-                ))}
-              </div>
             </div>
-
-            <div className="card">
-              <div className="card-title">已内置精灵 ({knowledge.pets.length})</div>
-              <div style={{ maxHeight: 420, overflowY: "auto", fontSize: 12 }}>
-                {knowledge.pets.map((p) => (
-                  <div key={p.id} style={{ padding: "6px 0", borderBottom: "1px solid #222a3a" }}>
-                    <b>{p.name}</b> ({p.types.join("/")}) · 种族值 生命{p.base_stats.hp}/物攻
-                    {p.base_stats.atk}/魔攻{p.base_stats.matk}/速度{p.base_stats.spd}
-                    <div style={{ color: "#94a3b8" }}>{p.notes}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          </>
         )}
       </main>
     </div>

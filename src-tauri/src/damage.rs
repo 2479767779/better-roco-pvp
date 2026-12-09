@@ -5,6 +5,62 @@ use std::collections::HashMap;
 const STAT_GROWTH_HP_OFFSET: i32 = 110;
 const STAT_GROWTH_OTHER_OFFSET: i32 = 42;
 
+pub fn nature_multipliers(nature: &str) -> HashMap<&'static str, f64> {
+    let mut m = HashMap::new();
+    let key = nature.trim();
+    if key.starts_with("胆小") {
+        m.insert("spd", 1.1);
+        m.insert("atk", 0.9);
+    } else if key.starts_with("保守") {
+        m.insert("matk", 1.1);
+        m.insert("atk", 0.9);
+    } else if key.starts_with("爽朗") {
+        m.insert("spd", 1.1);
+        m.insert("matk", 0.9);
+    } else if key.starts_with("固执") {
+        m.insert("atk", 1.1);
+        m.insert("matk", 0.9);
+    } else if key.starts_with("大胆") {
+        m.insert("def", 1.1);
+        m.insert("atk", 0.9);
+    } else if key.starts_with("淘气") {
+        m.insert("def", 1.1);
+        m.insert("matk", 0.9);
+    } else if key.starts_with("温和") || key.starts_with("沉着") {
+        m.insert("mdef", 1.1);
+        m.insert("atk", 0.9);
+    } else if key.starts_with("慎重") {
+        m.insert("mdef", 1.1);
+        m.insert("matk", 0.9);
+    } else if key.starts_with("急躁") {
+        m.insert("spd", 1.1);
+        m.insert("def", 0.9);
+    } else if key.starts_with("天真") {
+        m.insert("spd", 1.1);
+        m.insert("mdef", 0.9);
+    }
+    m
+}
+
+pub fn ivs_from_list(selected_stats: &[String]) -> HashMap<&'static str, i32> {
+    let mut map = HashMap::new();
+    for k in ["hp", "atk", "matk", "def", "mdef", "spd"] {
+        map.insert(k, 0);
+    }
+    for s in selected_stats.iter().take(3) {
+        match s.as_str() {
+            "hp" => { map.insert("hp", 10); }
+            "atk" => { map.insert("atk", 10); }
+            "matk" => { map.insert("matk", 10); }
+            "def" => { map.insert("def", 10); }
+            "mdef" => { map.insert("mdef", 10); }
+            "spd" => { map.insert("spd", 10); }
+            _ => {}
+        }
+    }
+    map
+}
+
 pub fn estimate_stats(
     pet: &PetData,
     level: i32,
