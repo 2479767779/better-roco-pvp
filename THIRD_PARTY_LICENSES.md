@@ -31,3 +31,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## roco-claude
+
+- **Source**: https://zyx20180209.github.io/roco-claude/data/raw/pokemon.json
+- **Used For**: Base stats, ability descriptions, and additional learnset links synced into `data/roco_world.db` via `scripts/sync_roco_claude.py`.
+- **License**: MIT License

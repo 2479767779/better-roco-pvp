@@ -368,7 +368,7 @@ fn test_wish_impact_and_gather_energy() {
     let mut state = BattleState::new(&db, &t1, &t2).unwrap();
     state.teams[0].active_pet_mut().energy = 4;
 
-    // P1 uses WishImpact, P2 uses GatherEnergy (Status -> countered 1.5x!)
+    // Part 1: GatherEnergy is NOT a Status skill, so WishImpact must NOT counter it
     let res = step(
         &mut state,
         Action::WishImpact,
@@ -380,16 +380,57 @@ fn test_wish_impact_and_gather_energy() {
     assert!(res.events.iter().any(|e| matches!(
         e,
         TurnEvent::WishImpact {
-            countered: true,
+            countered: false,
             ..
         }
     )));
+    let dmg_normal = res
+        .events
+        .iter()
+        .find_map(|e| match e {
+            TurnEvent::Damage { amount, .. } => Some(*amount),
+            _ => None,
+        })
+        .expect("expected normal WishImpact damage");
     // P2 gained +5 energy (10 capped)
     assert_eq!(state.teams[1].active_pet().energy, 10);
     // WishImpact used 1 charge & put on cooldown
     assert_eq!(state.teams[0].wish_uses_left, 1);
     assert!(state.teams[0].wish_cd > 0);
     assert!(!state.legal_actions(Side::P1, &db)[11]);
+
+    // Part 2: True Status skill (热身运动) triggers WishImpact counter 2.5x (80 -> 200 power)
+    let t1_c = vec![slot("鸭吉吉", &["音波弹"])];
+    let t2_c = vec![slot("贝古斯", &["热身运动"])];
+    let mut state_c = BattleState::new(&db, &t1_c, &t2_c).unwrap();
+    state_c.teams[0].active_pet_mut().energy = 4;
+    let res_c = step(
+        &mut state_c,
+        Action::WishImpact,
+        Action::UseSkill(0),
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(res_c.events.iter().any(|e| matches!(
+        e,
+        TurnEvent::WishImpact {
+            countered: true,
+            ..
+        }
+    )));
+    let dmg_countered = res_c
+        .events
+        .iter()
+        .find_map(|e| match e {
+            TurnEvent::Damage { amount, .. } => Some(*amount),
+            _ => None,
+        })
+        .expect("expected countered WishImpact damage");
+    assert!(
+        dmg_countered >= (dmg_normal as f64 * 2.3) as i32,
+        "countered WishImpact dmg ({dmg_countered}) should be ~2.5x normal ({dmg_normal})"
+    );
 }
 
 #[test]

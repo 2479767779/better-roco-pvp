@@ -74,7 +74,7 @@ fn format_event(ev: &TurnEvent) -> String {
             skill_type,
             countered,
         } => {
-            let c = if *countered { " [COUNTER 1.5x!]" } else { "" };
+            let c = if *countered { " [COUNTER 2.5x!]" } else { "" };
             format!("[{}] {pet_name} used WishImpact({skill_type}){c}", side.label())
         }
         TurnEvent::Damage {
