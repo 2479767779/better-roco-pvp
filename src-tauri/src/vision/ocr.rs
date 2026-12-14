@@ -338,16 +338,38 @@ fn threshold_white_text(img: &RgbImage, thresh: u8) -> RgbImage {
 
 pub fn parse_hp_pair(text: &str) -> (Option<i32>, Option<i32>) {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let re = Regex::new(r"(\d{2,4})[/|\\1l](\d{2,4})").unwrap();
-    if let Some(cap) = re.captures(&compact) {
-        return (cap[1].parse().ok(), cap[2].parse().ok());
+    // 1. Explicit slash separator handles 0/403 and 5/352
+    let slash_re = Regex::new(r"(\d{1,4})[/|\\](\d{2,4})").unwrap();
+    if let Some(cap) = slash_re.captures(&compact) {
+        if let (Ok(cur), Ok(max)) = (cap[1].parse::<i32>(), cap[2].parse::<i32>()) {
+            if cur <= max && max >= 20 {
+                return (Some(cur), Some(max));
+            }
+        }
     }
-    let num_re = Regex::new(r"\d{2,4}").unwrap();
+    // 2. OCR sometimes misreads '/' as 'l' or 'I' or '1'
+    let li_re = Regex::new(r"(\d{1,4})[lI](\d{2,4})").unwrap();
+    if let Some(cap) = li_re.captures(&compact) {
+        if let (Ok(cur), Ok(max)) = (cap[1].parse::<i32>(), cap[2].parse::<i32>()) {
+            if cur <= max && max >= 50 {
+                return (Some(cur), Some(max));
+            }
+        }
+    }
+    let one_re = Regex::new(r"(\d{2,4})1(\d{2,4})").unwrap();
+    if let Some(cap) = one_re.captures(&compact) {
+        if let (Ok(cur), Ok(max)) = (cap[1].parse::<i32>(), cap[2].parse::<i32>()) {
+            if cur <= max && max >= 50 {
+                return (Some(cur), Some(max));
+            }
+        }
+    }
+    let num_re = Regex::new(r"\d{1,4}").unwrap();
     let nums: Vec<i32> = num_re
         .find_iter(&compact)
         .filter_map(|m| m.as_str().parse().ok())
         .collect();
-    if nums.len() >= 2 {
+    if nums.len() >= 2 && nums[1] >= 50 && nums[0] <= nums[1] {
         (Some(nums[0]), Some(nums[1]))
     } else {
         (None, None)
@@ -356,6 +378,9 @@ pub fn parse_hp_pair(text: &str) -> (Option<i32>, Option<i32>) {
 
 pub fn parse_hp_percent(text: &str) -> Option<f64> {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.eq_ignore_ascii_case("o%") {
+        return Some(0.0);
+    }
     let re = Regex::new(r"(\d{1,3}(?:\.\d+)?)%?").unwrap();
     let cap = re.captures(&compact)?;
     let val: f64 = cap[1].parse().ok()?;
@@ -407,4 +432,28 @@ pub fn parse_power(text: &str) -> Option<i32> {
     }
     let re = Regex::new(r"(\d{2,4})").unwrap();
     re.captures(trimmed).and_then(|c| c[1].parse().ok())
+}
+
+pub fn parse_speed_single(text: &str) -> Option<i32> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let re = Regex::new(r"(\d{2,3})").unwrap();
+    let val: i32 = re.captures(&compact)?[1].parse().ok()?;
+    if (40..=999).contains(&val) {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+pub fn parse_speed_range(text: &str) -> Option<(i32, i32)> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let re = Regex::new(r"(\d{2,3})[~\-—–～至到]+(\d{2,3})").unwrap();
+    if let Some(cap) = re.captures(&compact) {
+        if let (Ok(lo), Ok(hi)) = (cap[1].parse::<i32>(), cap[2].parse::<i32>()) {
+            if (40..=999).contains(&lo) && (40..=999).contains(&hi) && lo <= hi {
+                return Some((lo, hi));
+            }
+        }
+    }
+    parse_speed_single(text).map(|v| (v, v))
 }

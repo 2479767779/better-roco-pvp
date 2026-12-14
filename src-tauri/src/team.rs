@@ -14,6 +14,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
             TeamPetBuild {
                 pet_name: "贝古斯".to_string(),
@@ -23,6 +24,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
             TeamPetBuild {
                 pet_name: "星光熠熠".to_string(),
@@ -32,6 +34,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
             TeamPetBuild {
                 pet_name: "恶魔狼".to_string(),
@@ -41,6 +44,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
             TeamPetBuild {
                 pet_name: "卡瓦重".to_string(),
@@ -50,6 +54,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
             TeamPetBuild {
                 pet_name: "烈火战神".to_string(),
@@ -59,6 +64,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 bloodline: "".into(),
                 is_boss_form: false,
                 hp_max_override: None,
+                exact_speed: None,
             },
         ],
     }

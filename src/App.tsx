@@ -226,7 +226,10 @@ const SCENE_LABELS: Record<string, string> = {
   Overworld: "非战斗/大厅（HUD 自动隐藏）",
   LeadSelection: "选首发阶段（自动读取我方 6 宠）",
   BattleTurnReady: "战斗选招回合（显示全量建议）",
-  BattleAnimation: "出招动画/播报期（自动记牌中）",
+  BattleAnimation: "出招动画/弹窗/播报期（自动记牌中）",
+  SwitchMenu: "换宠菜单（显示存活联防排行）",
+  ForcedSwitch: "我方阵亡强制换宠（优先显示存活替补）",
+  EnemyFainted: "敌方当前精灵已阵亡（等待对方派宠）",
 };
 
 export function App() {
@@ -490,6 +493,19 @@ export function App() {
     }
   }
 
+  async function handleToggleFainted(side: "self" | "enemy", petName: string) {
+    setErrorMsg("");
+    try {
+      const updated = await invoke<AnalysisPayload | null>("toggle_pet_fainted", {
+        side,
+        petName,
+      });
+      if (updated) setPayload(updated);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
   async function handleDexSearch(q: string) {
     setDexQuery(q);
     try {
@@ -525,7 +541,7 @@ export function App() {
         <div>
           <div className="brand">Better Roco PVP</div>
           <div className="brand-sub">
-            v0.6 ·{" "}
+            v0.7 ·{" "}
             {knowledge
               ? `${knowledge.pet_count} 精灵 · ${knowledge.skill_count} 技能`
               : "加载中"}
@@ -698,14 +714,16 @@ export function App() {
                         {payload.state.self_unit.level} · HP{" "}
                         {payload.state.self_unit.hp_current ?? "?"}/
                         {payload.state.self_unit.hp_max ?? "?"} · 能量 ★
-                        {payload.state.self_unit.energy ?? "?"}
+                        {payload.state.self_unit.energy ?? "?"} · 剩余{" "}
+                        {Math.max(0, 6 - (payload.state.self_fainted_count ?? 0))}/6
                       </div>
                       <div>
                         <b>敌方：</b>
                         {payload.advice.enemy_name} ({payload.advice.enemy_types.join("/")}) Lv.
                         {payload.state.enemy_unit.level} · HP{" "}
                         {payload.state.enemy_unit.hp_percent ?? "?"}% · 能量 ★
-                        {payload.state.enemy_unit.energy ?? "?"}
+                        {payload.state.enemy_unit.energy ?? "?"} · 剩余{" "}
+                        {Math.max(0, 6 - (payload.state.enemy_fainted_count ?? 0))}/6
                         {payload.state.enemy_defense_on_cd && (
                           <span className="pill best" style={{ marginLeft: 8 }}>
                             敌方防御CD空窗
@@ -715,6 +733,11 @@ export function App() {
                       <div>
                         <b>速度线：</b>
                         {payload.advice.speed_comparison}
+                        {payload.state.self_exact_speed && (
+                          <span className="pill best" style={{ marginLeft: 8 }}>
+                            ⚡ 实测速 {payload.state.self_exact_speed}
+                          </span>
+                        )}
                       </div>
                       {payload.advice.kill_line && (
                         <div style={{ marginTop: 4, fontSize: 12, color: "#f8fafc" }}>
@@ -873,9 +896,34 @@ export function App() {
                     </div>
                   )}
                   <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 6 }}>
-                    <b>已揭露敌方精灵：</b>
-                    {payload.state.enemy_revealed_pets.join("、") || "暂无"} &nbsp;|&nbsp;
-                    <b>当前敌方已暴露技能：</b>
+                    <b>已揭露敌方精灵（点击可切换阵亡）：</b>
+                    {payload.state.enemy_revealed_pets.length === 0 ? (
+                      "暂无"
+                    ) : (
+                      <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", verticalAlign: "middle" }}>
+                        {payload.state.enemy_revealed_pets.map((ep) => {
+                          const dead = (payload.state.enemy_fainted_pets ?? []).includes(ep);
+                          return (
+                            <button
+                              key={ep}
+                              type="button"
+                              className="pill"
+                              style={{
+                                border: dead ? "1px solid #ef4444" : "1px solid #334155",
+                                background: dead ? "rgba(239,68,68,0.18)" : undefined,
+                                color: dead ? "#fca5a5" : undefined,
+                                cursor: "pointer",
+                              }}
+                              onClick={() => handleToggleFainted("enemy", ep)}
+                              title="点击切换该敌方精灵阵亡/存活状态"
+                            >
+                              {dead ? `💀 ${ep}` : ep}
+                            </button>
+                          );
+                        })}
+                      </span>
+                    )}{" "}
+                    &nbsp;|&nbsp; <b>当前敌方已暴露技能：</b>
                     {payload.state.enemy_observed_skills.join("、") || "暂无"}
                     {payload.state.auto_team_pets.length > 0 && (
                       <>
@@ -935,7 +983,7 @@ export function App() {
                   </div>
 
                   <div className="card">
-                    <div className="card-title">场下联防换宠建议（基于“我的 6 宠队伍”）</div>
+                    <div className="card-title">场下联防换宠建议（已自动排除阵亡精灵）</div>
                     {payload.advice.switch_recommendations.length === 0 ? (
                       <div style={{ fontSize: 12, color: "#94a3b8" }}>
                         请在“我的 6 宠队伍”中配置队伍以计算换防建议
@@ -1011,22 +1059,49 @@ export function App() {
                     const autoInfo = payload?.state.auto_team_slots?.find(
                       (a) => a.pet_name === slot.pet_name
                     );
+                    const isFainted = (payload?.state.self_fainted_pets ?? []).includes(slot.pet_name);
                     return (
-                      <div className="card" key={`${slot.pet_name}_${idx}`} style={{ background: "#121722" }}>
+                      <div
+                        className="card"
+                        key={`${slot.pet_name}_${idx}`}
+                        style={{
+                          background: "#121722",
+                          borderColor: isFainted ? "rgba(239,68,68,0.55)" : undefined,
+                          opacity: isFainted ? 0.72 : 1,
+                        }}
+                      >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                           <b style={{ fontSize: 13 }}>
                             #{idx + 1} {slot.pet_name}
                           </b>
-                          <div style={{ display: "flex", gap: 4 }}>
+                          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
                             {(slot.hp_max_override ?? autoInfo?.hp_max) && (
                               <span className="pill best">
                                 HP {slot.hp_max_override ?? autoInfo?.hp_max}
                               </span>
                             )}
+                            {slot.exact_speed && (
+                              <span className="pill best">⚡实测速 {slot.exact_speed}</span>
+                            )}
                             {autoInfo?.inferred_hp_iv != null && (
                               <span className="pill">
                                 {autoInfo.inferred_hp_iv ? "含生命天分" : "无生命天分"}
                               </span>
+                            )}
+                            {payload && (
+                              <button
+                                type="button"
+                                className="pill"
+                                style={{
+                                  border: isFainted ? "1px solid #ef4444" : "1px solid #334155",
+                                  background: isFainted ? "rgba(239,68,68,0.2)" : undefined,
+                                  color: isFainted ? "#fca5a5" : undefined,
+                                  cursor: "pointer",
+                                }}
+                                onClick={() => handleToggleFainted("self", slot.pet_name)}
+                              >
+                                {isFainted ? "💀 已阵亡(点恢复)" : "存活(标阵亡)"}
+                              </button>
                             )}
                           </div>
                         </div>

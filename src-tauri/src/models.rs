@@ -84,6 +84,8 @@ pub struct TeamPetBuild {
     pub is_boss_form: bool,
     #[serde(default)]
     pub hp_max_override: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_speed: Option<i32>,
 }
 
 fn default_nature() -> String {
@@ -139,10 +141,46 @@ pub struct RoiConfig {
     pub scene_gather_label: RoiBoxJson,
     pub banner_self_action: RoiBoxJson,
     pub banner_enemy_action: RoiBoxJson,
+    #[serde(default = "default_self_team_dots")]
+    pub self_team_dots: RoiBoxJson,
+    #[serde(default = "default_enemy_team_dots")]
+    pub enemy_team_dots: RoiBoxJson,
+    #[serde(default = "default_btn_switch")]
+    pub btn_switch: RoiBoxJson,
+    #[serde(default = "default_btn_skill")]
+    pub btn_skill: RoiBoxJson,
     pub lead_slots: Vec<RoiBoxJson>,
     #[serde(default)]
     pub lead_hp_slots: Vec<RoiBoxJson>,
     pub skills: Vec<SkillRoiJson>,
+}
+
+fn default_self_team_dots() -> RoiBoxJson {
+    RoiBoxJson {
+        box_coords: [0.054, 0.088, 0.132, 0.120],
+        angle: 0.0,
+    }
+}
+
+fn default_enemy_team_dots() -> RoiBoxJson {
+    RoiBoxJson {
+        box_coords: [0.896, 0.088, 0.985, 0.120],
+        angle: 0.0,
+    }
+}
+
+fn default_btn_switch() -> RoiBoxJson {
+    RoiBoxJson {
+        box_coords: [0.880, 0.875, 0.928, 0.955],
+        angle: 0.0,
+    }
+}
+
+fn default_btn_skill() -> RoiBoxJson {
+    RoiBoxJson {
+        box_coords: [0.930, 0.875, 0.978, 0.955],
+        angle: 0.0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,6 +190,21 @@ pub enum BattleScene {
     LeadSelection,
     BattleTurnReady,
     BattleAnimation,
+    SwitchMenu,
+    ForcedSwitch,
+    EnemyFainted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SpeedCompareReading {
+    pub self_speed: Option<i32>,
+    pub enemy_speed_range: Option<(i32, i32)>,
+    #[serde(default)]
+    pub self_speed_trend: Option<String>, // "up" | "down"
+    #[serde(default)]
+    pub raw_self: String,
+    #[serde(default)]
+    pub raw_enemy: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,6 +261,20 @@ pub struct BattleState {
     pub auto_team_slots: Vec<AutoTeamSlot>,
     #[serde(default)]
     pub enemy_defense_on_cd: bool,
+    #[serde(default)]
+    pub speed_compare: Option<SpeedCompareReading>,
+    #[serde(default)]
+    pub self_exact_speed: Option<i32>,
+    #[serde(default)]
+    pub enemy_exact_speed_range: Option<(i32, i32)>,
+    #[serde(default)]
+    pub self_fainted_count: u8,
+    #[serde(default)]
+    pub enemy_fainted_count: u8,
+    #[serde(default)]
+    pub self_fainted_pets: Vec<String>,
+    #[serde(default)]
+    pub enemy_fainted_pets: Vec<String>,
     pub frame_size: (u32, u32),
     pub timestamp: String,
     pub raw_ocr: serde_json::Value,

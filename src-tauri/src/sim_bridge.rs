@@ -9,7 +9,7 @@ use roco_sim::effects::MacroCategory;
 use roco_sim::engine::SimConfig;
 use roco_sim::mcts::{HeuristicLeafEvaluator, ISMctsAgent};
 use roco_sim::nn::PolicyValueNet;
-use roco_sim::state::{Action, BattleState as SimBattleState, Side};
+use roco_sim::state::{Action, BattleState as SimBattleState, Side, TurnPhase};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -123,7 +123,10 @@ impl SimRuntime {
         effective_team: &UserTeamConfig,
         inferred_sets: &[InferredSet],
     ) -> Option<SimAdvice> {
-        if state.scene != BattleScene::BattleTurnReady {
+        if !matches!(
+            state.scene,
+            BattleScene::BattleTurnReady | BattleScene::SwitchMenu | BattleScene::ForcedSwitch
+        ) {
             return None;
         }
         let self_name = if !state.self_unit.name.is_empty() {
@@ -226,9 +229,26 @@ impl SimRuntime {
 
         let mut sim_state = SimBattleState::new(&self.db, &p1_specs, &p2_specs).ok()?;
 
-        // Sync live HP / Energy / Defense CD
+        // Sync live HP / Energy / Defense CD / Fainted / Exact Speed
         {
+            for pet in &mut sim_state.teams[0].pets {
+                if state.self_fainted_pets.iter().any(|f| f == &pet.name) {
+                    pet.alive = false;
+                    pet.hp = 0;
+                }
+                if let Some(spd) = effective_team
+                    .slots
+                    .iter()
+                    .find(|s| s.pet_name == pet.name)
+                    .and_then(|s| s.exact_speed)
+                {
+                    pet.stats.spd = spd;
+                }
+            }
             let p1 = sim_state.teams[0].active_pet_mut();
+            if let Some(spd) = state.self_exact_speed {
+                p1.stats.spd = spd;
+            }
             if let Some(hp_m) = state
                 .self_unit
                 .hp_max
@@ -239,7 +259,10 @@ impl SimRuntime {
                     p1.stats.hp = hp_m;
                 }
             }
-            if let Some(hp_c) = state.self_unit.hp_current {
+            if state.scene == BattleScene::ForcedSwitch || state.self_unit.hp_current == Some(0) {
+                p1.hp = 0;
+                p1.alive = false;
+            } else if let Some(hp_c) = state.self_unit.hp_current {
                 p1.hp = hp_c.clamp(1, p1.max_hp.max(1));
             } else {
                 p1.hp = p1.max_hp;
@@ -248,12 +271,31 @@ impl SimRuntime {
             p1.revealed_to_opp = true;
         }
         {
+            for pet in &mut sim_state.teams[1].pets {
+                if state.enemy_fainted_pets.iter().any(|f| f == &pet.name) {
+                    pet.alive = false;
+                    pet.hp = 0;
+                }
+            }
             let p2 = sim_state.teams[1].active_pet_mut();
+            if let Some((lo, hi)) = state.enemy_exact_speed_range {
+                p2.stats.spd = (lo + hi) / 2;
+            }
             let pct = state.enemy_unit.hp_percent.unwrap_or(100.0);
             p2.hp = ((p2.max_hp as f64 * pct / 100.0).round() as i32).clamp(1, p2.max_hp.max(1));
             p2.energy = state.enemy_unit.energy.unwrap_or(10).clamp(0, 10);
             p2.defense_on_cd = state.enemy_defense_on_cd;
             p2.revealed_to_opp = true;
+        }
+
+        if state.scene == BattleScene::ForcedSwitch {
+            if sim_state.teams[0].alive_count() == 0 {
+                return None;
+            }
+            sim_state.phase = TurnPhase::ForcedSwitch {
+                p1_needs: true,
+                p2_needs: false,
+            };
         }
 
         let cfg = SimConfig::default();

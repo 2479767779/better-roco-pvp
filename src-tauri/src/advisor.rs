@@ -282,23 +282,45 @@ impl TacticalAdvisor {
         let enemy_hp_pct = state.enemy_unit.hp_percent.unwrap_or(100.0);
         let enemy_hp_cur = (enemy_stats["hp"] as f64 * (enemy_hp_pct / 100.0)).round() as i32;
 
-        let enemy_spd_range = estimate_speed_range(&enemy_pet, enemy_level);
-        let self_spd = self_stats["spd"];
-        let speed_comparison = if is_rand_nature {
+        let enemy_spd_range = state
+            .enemy_exact_speed_range
+            .unwrap_or_else(|| estimate_speed_range(&enemy_pet, enemy_level));
+        let exact_self_spd = state
+            .self_exact_speed
+            .or_else(|| active_build.and_then(|b| b.exact_speed));
+        let self_spd = exact_self_spd.unwrap_or(self_stats["spd"]);
+        let speed_comparison = if exact_self_spd.is_some() {
+            if self_spd > enemy_spd_range.1 {
+                format!(
+                    "⚡实测稳先手（我方 {} vs 敌方 {}~{}）",
+                    self_spd, enemy_spd_range.0, enemy_spd_range.1
+                )
+            } else if self_spd < enemy_spd_range.0 {
+                format!(
+                    "⚡实测后手（我方 {} vs 敌方 {}~{}）",
+                    self_spd, enemy_spd_range.0, enemy_spd_range.1
+                )
+            } else {
+                format!(
+                    "⚡实测速线博弈（我方 {} vs 敌方 {}~{}）",
+                    self_spd, enemy_spd_range.0, enemy_spd_range.1
+                )
+            }
+        } else if is_rand_nature {
             let self_spd_range = estimate_speed_range(&self_pet, level);
             if self_spd_range.0 > enemy_spd_range.1 {
                 format!(
-                    "随机性格仍稳先手（{}~{} vs 敌方 {}~{}）",
+                    "随机性格仍稳先手（{}~{} vs 敌方 {}~{} · 点「速度对比」可锁定实测速）",
                     self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
                 )
             } else if self_spd_range.1 < enemy_spd_range.0 {
                 format!(
-                    "随机性格偏后手（{}~{} vs 敌方 {}~{}）",
+                    "随机性格偏后手（{}~{} vs 敌方 {}~{} · 点「速度对比」可锁定实测速）",
                     self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
                 )
             } else {
                 format!(
-                    "随机性格速度区间（我方 {}~{} vs 敌方 {}~{}，未减敏即占优）",
+                    "随机性格速度区间（我方 {}~{} vs 敌方 {}~{} · 点「速度对比」可锁定实测速）",
                     self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
                 )
             }
@@ -377,8 +399,13 @@ impl TacticalAdvisor {
         );
 
         // Best Turn-2 follow-up attack power estimate for Expectimax lookahead
-        let best_t2_dmg_pct = state
+        let valid_skills: Vec<&SkillSlotState> = state
             .self_skills
+            .iter()
+            .filter(|slot| !slot.name.trim().is_empty() || !slot.raw_name.trim().is_empty())
+            .collect();
+
+        let best_t2_dmg_pct = valid_skills
             .iter()
             .filter_map(|slot| {
                 let lookup = if !slot.name.is_empty() {
@@ -410,47 +437,54 @@ impl TacticalAdvisor {
             })
             .fold(0.0_f64, f64::max);
 
-        let mut evals: Vec<SkillEvaluation> = state
-            .self_skills
-            .iter()
-            .map(|slot| {
-                Self::evaluate_skill_expectimax(
-                    kb,
-                    slot,
-                    &self_pet,
-                    &enemy_pet,
-                    level,
-                    &self_stats,
-                    &enemy_stats,
-                    self_hp_pct,
-                    enemy_hp_cur,
-                    enemy_hp_pct,
-                    self_energy,
-                    self_spd,
-                    enemy_spd_range,
-                    best_t2_dmg_pct,
-                    state.enemy_defense_on_cd,
-                    &enemy_actions,
-                )
-            })
-            .collect();
-
-        evals.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let evals: Vec<SkillEvaluation> = if matches!(
+            state.scene,
+            BattleScene::EnemyFainted | BattleScene::ForcedSwitch | BattleScene::SwitchMenu
+        ) {
+            Vec::new()
+        } else {
+            let mut list: Vec<SkillEvaluation> = valid_skills
+                .iter()
+                .map(|slot| {
+                    Self::evaluate_skill_expectimax(
+                        kb,
+                        slot,
+                        &self_pet,
+                        &enemy_pet,
+                        level,
+                        &self_stats,
+                        &enemy_stats,
+                        self_hp_pct,
+                        enemy_hp_cur,
+                        enemy_hp_pct,
+                        self_energy,
+                        self_spd,
+                        enemy_spd_range,
+                        best_t2_dmg_pct,
+                        state.enemy_defense_on_cd,
+                        &enemy_actions,
+                    )
+                })
+                .collect();
+            list.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            list
+        };
 
         let switch_recommendations = Self::compute_switch_recommendations(
             kb,
             &self_pet,
             &enemy_pet,
-            enemy_level,
+            enemy_spd_range,
             &inferred_sets,
             user_team,
+            &state.self_fainted_pets,
         );
 
-        let tactical_notes = Self::build_tactical_notes(
+        let mut tactical_notes = Self::build_tactical_notes(
             state,
             &enemy_actions,
             self_disadvantaged,
@@ -458,7 +492,7 @@ impl TacticalAdvisor {
             &evals,
         );
 
-        let kill_line = Some(KillLineInfo {
+        let mut kill_line = Some(KillLineInfo {
             enemy_phys_power_needed: reverse_kill_display_power(
                 enemy_hp_cur,
                 self_stats["atk"],
@@ -504,7 +538,7 @@ impl TacticalAdvisor {
             .or_else(|| self_pet.types.first().cloned())
             .unwrap_or_else(|| "普通".to_string());
 
-        let wish_impact = Self::compute_wish_impact_preview(
+        let mut wish_impact = Self::compute_wish_impact_preview(
             kb,
             &self_pet,
             &enemy_pet,
@@ -519,31 +553,103 @@ impl TacticalAdvisor {
             team_name: "单宠即时推演".to_string(),
             slots: vec![],
         };
-        let sim_advice = sim_runtime.and_then(|rt| {
-            rt.evaluate_live_battle(state, user_team.unwrap_or(&fallback_team), &inferred_sets)
-        });
+        let sim_advice = if state.scene == BattleScene::EnemyFainted {
+            None
+        } else {
+            sim_runtime.and_then(|rt| {
+                rt.evaluate_live_battle(state, user_team.unwrap_or(&fallback_team), &inferred_sets)
+            })
+        };
 
-        let summary = if let Some(best) = evals.first().filter(|e| e.affordable) {
-            if self_disadvantaged {
-                if let Some(top_sw) = switch_recommendations.first().filter(|s| s.score >= 65.0) {
+        let self_alive = 6u8.saturating_sub(state.self_fainted_count);
+        let enemy_alive = 6u8.saturating_sub(state.enemy_fainted_count);
+
+        if state.speed_compare.is_some() {
+            tactical_notes.insert(
+                0,
+                "⚡ 已自动读取「速度对比」并锁定本局实测速度".to_string(),
+            );
+        }
+
+        let summary = match state.scene {
+            BattleScene::EnemyFainted => {
+                kill_line = None;
+                wish_impact = None;
+                let alive_revealed: Vec<String> = state
+                    .enemy_revealed_pets
+                    .iter()
+                    .filter(|p| {
+                        !state
+                            .enemy_fainted_pets
+                            .iter()
+                            .any(|fp| fp == *p || kb.match_pet(fp).as_deref() == Some(p.as_str()))
+                    })
+                    .cloned()
+                    .collect();
+                if !alive_revealed.is_empty() {
+                    tactical_notes.insert(
+                        0,
+                        format!("敌方仍存活已揭露精灵：{}", alive_revealed.join("、")),
+                    );
+                }
+                format!(
+                    "💀 敌方 [{}] 已阵亡（敌方剩 {}/6）· 等待对方派宠上场",
+                    enemy_pet.name, enemy_alive
+                )
+            }
+            BattleScene::ForcedSwitch => {
+                if let Some(top_sw) = switch_recommendations.first() {
                     format!(
-                        "对位劣势！可切 [{}] 联防（{}），或出 [{}] {}",
-                        top_sw.pet_name, top_sw.reason, best.slot, best.name
+                        "💀 [{}] 已阵亡（我方剩 {}/6）· 强制换宠首推 [{}]（{}）",
+                        self_pet.name, self_alive, top_sw.pet_name, top_sw.reason
                     )
                 } else {
                     format!(
-                        "首推 [{}] {}（耗能 {}）：{}",
-                        best.slot, best.name, best.cost, best.reason
+                        "💀 [{}] 已阵亡（我方剩 {}/6）· 请选择存活替补上场",
+                        self_pet.name, self_alive
                     )
                 }
-            } else {
-                format!(
-                    "首推 [{}] {}（耗能 {}）：{}",
-                    best.slot, best.name, best.cost, best.reason
-                )
             }
-        } else {
-            "当前能量不足或技能未完整识别，建议聚能或观察敌方动作。".to_string()
+            BattleScene::SwitchMenu => {
+                if let Some(top_sw) = switch_recommendations.first() {
+                    format!(
+                        "🔄 换宠联防（我方剩 {}/6）· 首推 [{}]（{}）",
+                        self_alive, top_sw.pet_name, top_sw.reason
+                    )
+                } else {
+                    format!("🔄 换宠联防中（我方剩 {}/6）· 暂无可用存活替补", self_alive)
+                }
+            }
+            _ => {
+                if let Some(best) = evals.first().filter(|e| e.affordable) {
+                    if self_disadvantaged {
+                        if let Some(top_sw) =
+                            switch_recommendations.first().filter(|s| s.score >= 65.0)
+                        {
+                            format!(
+                                "对位劣势！可切 [{}] 联防（{}），或出 [{}] {}",
+                                top_sw.pet_name, top_sw.reason, best.slot, best.name
+                            )
+                        } else {
+                            format!(
+                                "首推 [{}] {}（耗能 {}）：{}",
+                                best.slot, best.name, best.cost, best.reason
+                            )
+                        }
+                    } else {
+                        format!(
+                            "首推 [{}] {}（耗能 {}）：{}",
+                            best.slot, best.name, best.cost, best.reason
+                        )
+                    }
+                } else if state.speed_compare.is_some() {
+                    format!(
+                        "⚡ 已锁定速度对比（{speed_comparison}），收起弹窗即可出招"
+                    )
+                } else {
+                    "当前能量不足或技能未完整识别，建议聚能或观察敌方动作。".to_string()
+                }
+            }
         };
 
         let hud_badges = Self::build_hud_badges(
@@ -1343,9 +1449,10 @@ impl TacticalAdvisor {
         kb: &KnowledgeBase,
         active_self: &PetData,
         enemy_pet: &PetData,
-        enemy_level: i32,
+        enemy_spd_range: (i32, i32),
         inferred_sets: &[InferredSet],
         user_team: Option<&UserTeamConfig>,
+        fainted_self_pets: &[String],
     ) -> Vec<SwitchCandidate> {
         let Some(team) = user_team else {
             return Vec::new();
@@ -1355,10 +1462,7 @@ impl TacticalAdvisor {
             .iter()
             .take(2)
             .any(|s| s.skills.iter().any(|sk| sk == "当头棒喝"));
-        let enemy_spd_mid = {
-            let (l, h) = estimate_speed_range(enemy_pet, enemy_level);
-            (l + h) / 2
-        };
+        let enemy_spd_mid = (enemy_spd_range.0 + enemy_spd_range.1) / 2;
 
         let mut candidates = Vec::new();
         for slot in &team.slots {
@@ -1368,10 +1472,16 @@ impl TacticalAdvisor {
             if pet.name == active_self.name {
                 continue;
             }
+            if fainted_self_pets
+                .iter()
+                .any(|fp| fp == &pet.name || kb.match_pet(fp).as_deref() == Some(pet.name.as_str()))
+            {
+                continue;
+            }
             let nat = nature_multipliers(&slot.nature);
             let ivs = ivs_from_list(&slot.ivs);
             let stats = estimate_stats(pet, 60, Some(&nat), Some(&ivs), None);
-            let spd = stats["spd"];
+            let spd = slot.exact_speed.unwrap_or(stats["spd"]);
 
             // Defensive mult: worst multiplier taken from enemy STAB types
             let def_mult = enemy_pet
@@ -1637,7 +1747,10 @@ impl TacticalAdvisor {
             },
         });
 
-        if state.scene == BattleScene::BattleAnimation {
+        if matches!(
+            state.scene,
+            BattleScene::BattleAnimation | BattleScene::EnemyFainted
+        ) {
             if let Some(ev) = state.banner_events.first() {
                 badges.push(HudBadge {
                     id: "banner_event".to_string(),
@@ -1653,10 +1766,11 @@ impl TacticalAdvisor {
             return badges;
         }
 
-        if let Some(top_sw) = switch_recs
-            .first()
-            .filter(|s| s.score >= 70.0 || self_disadvantaged)
-        {
+        if let Some(top_sw) = switch_recs.first().filter(|s| {
+            matches!(state.scene, BattleScene::ForcedSwitch | BattleScene::SwitchMenu)
+                || s.score >= 70.0
+                || self_disadvantaged
+        }) {
             badges.push(HudBadge {
                 id: "switch_rec".to_string(),
                 x: 0.78,
@@ -1665,8 +1779,20 @@ impl TacticalAdvisor {
                 rank: None,
                 title: format!("换宠联防: {}", top_sw.pet_name),
                 detail: top_sw.reason.clone(),
-                accent: if self_disadvantaged { "ko" } else { "best" }.to_string(),
+                accent: if state.scene == BattleScene::ForcedSwitch || self_disadvantaged {
+                    "ko"
+                } else {
+                    "best"
+                }
+                .to_string(),
             });
+        }
+
+        if matches!(
+            state.scene,
+            BattleScene::ForcedSwitch | BattleScene::SwitchMenu
+        ) {
+            return badges;
         }
 
         for (idx, ev) in evals.iter().enumerate() {

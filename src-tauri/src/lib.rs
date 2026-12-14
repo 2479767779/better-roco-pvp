@@ -384,6 +384,13 @@ fn reset_match_memory(
         p.state.enemy_revealed_pets.clear();
         p.state.auto_team_pets.clear();
         p.state.auto_team_slots.clear();
+        p.state.speed_compare = None;
+        p.state.self_exact_speed = None;
+        p.state.enemy_exact_speed_range = None;
+        p.state.self_fainted_count = 0;
+        p.state.enemy_fainted_count = 0;
+        p.state.self_fainted_pets.clear();
+        p.state.enemy_fainted_pets.clear();
         p.recent_events.clear();
         let team_guard = engine.0.user_team.lock().ok().map(|g| g.clone());
         let (advice, badges) = advisor::TacticalAdvisor::analyze(
@@ -481,6 +488,7 @@ fn update_live_team_slot(
             bloodline: bloodline.unwrap_or_default(),
             is_boss_form: false,
             hp_max_override: None,
+            exact_speed: None,
         });
         mem.effective_team(&saved_team, &engine.0.kb)
     };
@@ -542,6 +550,65 @@ fn apply_live_team_to_preset(engine: State<'_, ManagedEngine>) -> Result<UserTea
     Ok(effective)
 }
 
+#[tauri::command]
+fn toggle_pet_fainted(
+    app: AppHandle,
+    engine: State<'_, ManagedEngine>,
+    side: String,
+    pet_name: String,
+) -> Result<Option<AnalysisPayload>, String> {
+    let saved_team = engine
+        .0
+        .user_team
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| team::default_user_team());
+
+    let (effective_team, is_rand, self_fainted, enemy_fainted) = {
+        let mut mem = engine
+            .0
+            .match_memory
+            .lock()
+            .map_err(|_| "Failed to lock match memory".to_string())?;
+        mem.toggle_fainted(&side, &pet_name, &engine.0.kb);
+        let (eff_team, is_r) = mem.effective_team(&saved_team, &engine.0.kb);
+        (
+            eff_team,
+            is_r,
+            mem.self_fainted_pets.clone(),
+            mem.enemy_fainted_pets.clone(),
+        )
+    };
+
+    let prev = engine.0.last_payload.lock().ok().and_then(|g| g.clone());
+    if let Some(mut p) = prev {
+        p.state.self_fainted_pets = self_fainted.clone();
+        p.state.enemy_fainted_pets = enemy_fainted.clone();
+        if side == "enemy" {
+            p.state.enemy_fainted_count = enemy_fainted.len().min(6) as u8;
+        } else {
+            p.state.self_fainted_count = self_fainted.len().min(6) as u8;
+        }
+        let (advice, badges) = advisor::TacticalAdvisor::analyze(
+            &engine.0.kb,
+            &p.state,
+            &engine.0.parser.rois,
+            Some(&effective_team),
+            engine.0.sim_runtime.as_ref(),
+        );
+        p.advice = advice;
+        p.hud_badges = badges;
+        p.live_team = Some(effective_team);
+        p.is_random_team_mode = is_rand;
+        if let Ok(mut lp) = engine.0.last_payload.lock() {
+            *lp = Some(p.clone());
+        }
+        let _ = app.emit("battle-update", &p);
+        return Ok(Some(p));
+    }
+    Ok(None)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = resolve_project_root();
@@ -594,6 +661,7 @@ pub fn run() {
             list_match_replays,
             update_live_team_slot,
             apply_live_team_to_preset,
+            toggle_pet_fainted,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

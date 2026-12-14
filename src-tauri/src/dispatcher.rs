@@ -63,10 +63,34 @@ impl AppEngine {
         let (effective_team, is_random_team_mode, recent_events) =
             if let Ok(mut mem) = self.match_memory.lock() {
                 mem.update_from_state(&state, &self.kb);
+                if state.self_unit.name.is_empty()
+                    && state.speed_compare.is_some()
+                    && !mem.last_self_pet.is_empty()
+                {
+                    state.self_unit.name = mem.last_self_pet.clone();
+                }
                 state.enemy_observed_skills =
                     mem.observed_skills_for_enemy(&state.enemy_unit.name, &manual_canon);
                 state.enemy_revealed_pets = mem.enemy_revealed_pets.clone();
                 state.enemy_defense_on_cd = mem.enemy_defense_on_cd;
+                state.self_exact_speed = mem
+                    .self_exact_speed_by_pet
+                    .get(&state.self_unit.name)
+                    .copied()
+                    .or_else(|| state.speed_compare.as_ref().and_then(|s| s.self_speed));
+                state.enemy_exact_speed_range = mem
+                    .enemy_exact_speed_range_by_pet
+                    .get(&state.enemy_unit.name)
+                    .copied()
+                    .or_else(|| state.speed_compare.as_ref().and_then(|s| s.enemy_speed_range));
+                state.self_fainted_pets = mem.self_fainted_pets.clone();
+                state.enemy_fainted_pets = mem.enemy_fainted_pets.clone();
+                state.self_fainted_count = state
+                    .self_fainted_count
+                    .max(mem.self_fainted_pets.len().min(6) as u8);
+                state.enemy_fainted_count = state
+                    .enemy_fainted_count
+                    .max(mem.enemy_fainted_pets.len().min(6) as u8);
                 if state.auto_team_pets.is_empty() && !mem.auto_detected_team.is_empty() {
                     state.auto_team_pets = mem.auto_detected_team.clone();
                 }

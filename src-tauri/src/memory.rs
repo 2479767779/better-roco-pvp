@@ -17,7 +17,29 @@ pub struct MatchMemory {
     pub live_team_overrides: HashMap<String, TeamPetBuild>,
     pub recent_events: Vec<BannerEvent>,
     pub enemy_defense_on_cd: bool,
+    pub self_exact_speed_by_pet: HashMap<String, i32>,
+    pub enemy_exact_speed_range_by_pet: HashMap<String, (i32, i32)>,
+    pub self_fainted_pets: Vec<String>,
+    pub enemy_fainted_pets: Vec<String>,
+    pub last_self_pet: String,
+    pub last_enemy_pet: String,
+    pub last_self_fainted_count: Option<u8>,
+    pub last_enemy_fainted_count: Option<u8>,
     pub current_replay: MatchReplay,
+}
+
+fn mark_fainted(list: &mut Vec<String>, name: &str) {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() && !list.iter().any(|p| p == trimmed) {
+        list.push(trimmed.to_string());
+    }
+}
+
+fn unmark_fainted(list: &mut Vec<String>, name: &str) {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        list.retain(|p| p != trimmed);
+    }
 }
 
 impl MatchMemory {
@@ -30,7 +52,34 @@ impl MatchMemory {
         self.live_team_overrides.clear();
         self.recent_events.clear();
         self.enemy_defense_on_cd = false;
+        self.self_exact_speed_by_pet.clear();
+        self.enemy_exact_speed_range_by_pet.clear();
+        self.self_fainted_pets.clear();
+        self.enemy_fainted_pets.clear();
+        self.last_self_pet.clear();
+        self.last_enemy_pet.clear();
+        self.last_self_fainted_count = None;
+        self.last_enemy_fainted_count = None;
         self.current_replay = MatchReplay::new();
+    }
+
+    pub fn toggle_fainted(&mut self, side: &str, pet_name: &str, kb: &KnowledgeBase) {
+        let canon = kb
+            .match_pet(pet_name)
+            .unwrap_or_else(|| pet_name.trim().to_string());
+        if canon.is_empty() {
+            return;
+        }
+        let target = if side == "enemy" {
+            &mut self.enemy_fainted_pets
+        } else {
+            &mut self.self_fainted_pets
+        };
+        if target.iter().any(|p| p == &canon) {
+            target.retain(|p| p != &canon);
+        } else {
+            target.push(canon);
+        }
     }
 
     pub fn set_live_override(&mut self, build: TeamPetBuild) {
@@ -89,7 +138,12 @@ impl MatchMemory {
         }
 
         // Remember observed self skills & live max HP whenever active on field
-        if state.scene == BattleScene::BattleTurnReady && !state.self_unit.name.is_empty() {
+        if matches!(
+            state.scene,
+            BattleScene::BattleTurnReady | BattleScene::SwitchMenu | BattleScene::BattleAnimation
+        ) && !state.self_unit.name.is_empty()
+            && kb.match_pet(&state.self_unit.name).is_some()
+        {
             let self_name = state.self_unit.name.clone();
             if let Some(hp) = state.self_unit.hp_max.filter(|&h| h > 0) {
                 let inf = kb
@@ -102,15 +156,17 @@ impl MatchMemory {
                 });
             }
 
-            let list = self.self_skills_by_pet.entry(self_name).or_default();
-            for sk in &state.self_skills {
-                let nm = if !sk.name.is_empty() {
-                    &sk.name
-                } else {
-                    &sk.raw_name
-                };
-                if !nm.is_empty() && kb.match_skill(nm).is_some() && !list.contains(nm) {
-                    list.push(nm.clone());
+            if state.scene == BattleScene::BattleTurnReady {
+                let list = self.self_skills_by_pet.entry(self_name).or_default();
+                for sk in &state.self_skills {
+                    let nm = if !sk.name.is_empty() {
+                        &sk.name
+                    } else {
+                        &sk.raw_name
+                    };
+                    if !nm.is_empty() && kb.match_skill(nm).is_some() && !list.contains(nm) {
+                        list.push(nm.clone());
+                    }
                 }
             }
         }
@@ -121,6 +177,89 @@ impl MatchMemory {
             && state.scene != BattleScene::LeadSelection
         {
             self.enemy_revealed_pets.push(state.enemy_unit.name.clone());
+        }
+
+        // In-battle speed popup caching + self/enemy faint tracking
+        if !matches!(state.scene, BattleScene::Overworld | BattleScene::LeadSelection) {
+            let cur_self = state.self_unit.name.trim().to_string();
+            let cur_enemy = state.enemy_unit.name.trim().to_string();
+
+            if let Some(sc) = &state.speed_compare {
+                if let Some(spd) = sc.self_speed {
+                    let self_key = if !cur_self.is_empty() {
+                        cur_self.clone()
+                    } else {
+                        self.last_self_pet.clone()
+                    };
+                    if !self_key.is_empty() {
+                        self.self_exact_speed_by_pet.insert(self_key, spd);
+                    }
+                }
+                if let Some(range) = sc.enemy_speed_range {
+                    let enemy_key = if !cur_enemy.is_empty() {
+                        cur_enemy.clone()
+                    } else {
+                        self.last_enemy_pet.clone()
+                    };
+                    if !enemy_key.is_empty() {
+                        self.enemy_exact_speed_range_by_pet.insert(enemy_key, range);
+                    }
+                }
+            }
+
+            // Self faint tracking: direct 0 HP, transition bump on red dots, and revive auto-heal
+            if !cur_self.is_empty() && state.self_unit.hp_current == Some(0) {
+                mark_fainted(&mut self.self_fainted_pets, &cur_self);
+            } else if let Some(prev) = self.last_self_fainted_count {
+                if state.self_fainted_count > prev {
+                    if !self.last_self_pet.is_empty()
+                        && !cur_self.is_empty()
+                        && self.last_self_pet != cur_self
+                    {
+                        mark_fainted(&mut self.self_fainted_pets, &self.last_self_pet);
+                    } else if !cur_self.is_empty()
+                        && state.self_unit.hp_current.map_or(true, |hp| hp == 0)
+                    {
+                        mark_fainted(&mut self.self_fainted_pets, &cur_self);
+                    }
+                }
+            }
+            if !cur_self.is_empty() && state.self_unit.hp_current.is_some_and(|hp| hp > 0) {
+                unmark_fainted(&mut self.self_fainted_pets, &cur_self);
+            }
+            if !cur_self.is_empty() {
+                self.last_self_pet = cur_self.clone();
+            }
+            if state.self_unit.hp_max.is_some() || !cur_self.is_empty() {
+                self.last_self_fainted_count = Some(state.self_fainted_count);
+            }
+
+            // Enemy faint tracking: direct 0%, transition bump on red dots, and revive auto-heal
+            if !cur_enemy.is_empty() && state.enemy_unit.hp_percent == Some(0.0) {
+                mark_fainted(&mut self.enemy_fainted_pets, &cur_enemy);
+            } else if let Some(prev) = self.last_enemy_fainted_count {
+                if state.enemy_fainted_count > prev {
+                    if !self.last_enemy_pet.is_empty()
+                        && !cur_enemy.is_empty()
+                        && self.last_enemy_pet != cur_enemy
+                    {
+                        mark_fainted(&mut self.enemy_fainted_pets, &self.last_enemy_pet);
+                    } else if !cur_enemy.is_empty()
+                        && state.enemy_unit.hp_percent.map_or(true, |p| p <= 0.0)
+                    {
+                        mark_fainted(&mut self.enemy_fainted_pets, &cur_enemy);
+                    }
+                }
+            }
+            if !cur_enemy.is_empty() && state.enemy_unit.hp_percent.is_some_and(|p| p > 0.0) {
+                unmark_fainted(&mut self.enemy_fainted_pets, &cur_enemy);
+            }
+            if !cur_enemy.is_empty() {
+                self.last_enemy_pet = cur_enemy.clone();
+            }
+            if state.enemy_unit.hp_percent.is_some() || !cur_enemy.is_empty() {
+                self.last_enemy_fainted_count = Some(state.enemy_fainted_count);
+            }
         }
 
         let mut new_events_this_step = Vec::new();
@@ -280,6 +419,9 @@ impl MatchMemory {
                 }
             }
         }
+        if let Some(&spd) = self.self_exact_speed_by_pet.get(&build.pet_name) {
+            build.exact_speed = Some(spd);
+        }
         build
     }
 
@@ -362,6 +504,7 @@ impl MatchMemory {
                     bloodline: String::new(),
                     is_boss_form: false,
                     hp_max_override: auto_slot.and_then(|s| s.hp_max),
+                    exact_speed: None,
                 };
                 self.enrich_slot(build, auto_slot)
             })

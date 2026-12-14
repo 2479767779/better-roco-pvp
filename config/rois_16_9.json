@@ -14,6 +14,10 @@
   "scene_gather_label": {"box": [0.022, 0.935, 0.080, 0.985], "angle": 0.0},
   "banner_self_action": {"box": [0.050, 0.132, 0.360, 0.192], "angle": 0.0},
   "banner_enemy_action": {"box": [0.640, 0.132, 0.950, 0.192], "angle": 0.0},
+  "self_team_dots": {"box": [0.054, 0.088, 0.132, 0.120], "angle": 0.0},
+  "enemy_team_dots": {"box": [0.896, 0.088, 0.985, 0.120], "angle": 0.0},
+  "btn_switch": {"box": [0.880, 0.875, 0.928, 0.955], "angle": 0.0},
+  "btn_skill": {"box": [0.930, 0.875, 0.978, 0.955], "angle": 0.0},
   "lead_slots": [
     {"box": [0.090, 0.210, 0.200, 0.255], "angle": 0.0},
     {"box": [0.090, 0.302, 0.200, 0.348], "angle": 0.0},

@@ -22,7 +22,18 @@ export type BattleScene =
   | "Overworld"
   | "LeadSelection"
   | "BattleTurnReady"
-  | "BattleAnimation";
+  | "BattleAnimation"
+  | "SwitchMenu"
+  | "ForcedSwitch"
+  | "EnemyFainted";
+
+export interface SpeedCompareReading {
+  self_speed: number | null;
+  enemy_speed_range: [number, number] | null;
+  self_speed_trend?: string | null;
+  raw_self?: string;
+  raw_enemy?: string;
+}
 
 export interface BannerEvent {
   side: string;
@@ -51,6 +62,13 @@ export interface BattleState {
   auto_team_pets: string[];
   auto_team_slots?: AutoTeamSlot[];
   enemy_defense_on_cd?: boolean;
+  speed_compare?: SpeedCompareReading | null;
+  self_exact_speed?: number | null;
+  enemy_exact_speed_range?: [number, number] | null;
+  self_fainted_count?: number;
+  enemy_fainted_count?: number;
+  self_fainted_pets?: string[];
+  enemy_fainted_pets?: string[];
   frame_size: [number, number];
   timestamp: string;
 }
@@ -124,6 +142,7 @@ export interface TeamPetBuild {
   bloodline: string;
   is_boss_form: boolean;
   hp_max_override?: number | null;
+  exact_speed?: number | null;
 }
 
 export interface UserTeamConfig {

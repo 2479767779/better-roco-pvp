@@ -2,14 +2,14 @@ use crate::damage::infer_hp_iv_from_max_hp;
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
     AutoTeamSlot, BannerEvent, BattleScene, BattleState, RoiBoxJson, RoiConfig, SkillSlotState,
-    UnitState,
+    SpeedCompareReading, UnitState,
 };
 use crate::vision::ocr::{
     crop_norm, parse_energy, parse_energy_pair, parse_hp_pair, parse_hp_percent, parse_level,
-    parse_power, PpOcrEngine,
+    parse_power, parse_speed_range, parse_speed_single, PpOcrEngine,
 };
 use chrono::Local;
-use image::RgbImage;
+use image::{imageops, RgbImage};
 use regex::Regex;
 use serde_json::json;
 use std::fs;
@@ -77,6 +77,234 @@ fn parse_banner_text(
     }
 
     None
+}
+
+/// Counts fainted pet red indicator circles inside the normalized 6-dot HUD bar.
+pub fn count_red_dots(img: &RgbImage, box_coords: [f32; 4]) -> u8 {
+    let crop = crop_norm(img, box_coords);
+    let cw = crop.width() as usize;
+    let ch = crop.height() as usize;
+    if cw == 0 || ch == 0 {
+        return 0;
+    }
+
+    let full_w = img.width().max(1) as f32;
+    let full_h = img.height().max(1) as f32;
+    let min_col = (full_h * 0.0035).round().max(2.0) as usize;
+    let min_seg_w = (full_w * 0.004).round().max(4.0) as usize;
+    let max_seg_w = (full_w * 0.022).round().max(14.0) as usize;
+    let min_area = ((full_w * 0.004) * (full_h * 0.006)).round().max(12.0) as usize;
+
+    let mut col_cnt = vec![0usize; cw];
+    for y in 0..ch {
+        for x in 0..cw {
+            let p = crop.get_pixel(x as u32, y as u32).0;
+            let r = p[0] as i32;
+            let g = p[1] as i32;
+            let b = p[2] as i32;
+            if r > 140 && (r - g) > 45 && (r - b) > 45 {
+                col_cnt[x] += 1;
+            }
+        }
+    }
+
+    let mut count = 0usize;
+    let mut in_seg = false;
+    let mut start = 0usize;
+    for x in 0..=cw {
+        let ok = x < cw && col_cnt[x] >= min_col;
+        if ok && !in_seg {
+            in_seg = true;
+            start = x;
+        } else if !ok && in_seg {
+            in_seg = false;
+            let seg_w = x - start;
+            let area: usize = col_cnt[start..x].iter().sum();
+            if seg_w >= min_seg_w && area >= min_area {
+                let dots = if seg_w > max_seg_w {
+                    ((seg_w as f32 / (full_w * 0.012)).round() as usize).clamp(1, 6)
+                } else {
+                    1
+                };
+                count += dots;
+            }
+        }
+    }
+    count.min(6) as u8
+}
+
+/// Detects whether the bottom-right "更换" switch menu is currently open & highlighted.
+pub fn detect_switch_menu_open(
+    img: &RgbImage,
+    btn_switch: [f32; 4],
+    btn_skill: [f32; 4],
+) -> bool {
+    fn stats(crop: &RgbImage) -> (f32, f32) {
+        let total = (crop.width() * crop.height()).max(1) as f32;
+        let mut luma_sum = 0.0f32;
+        let mut white_cnt = 0usize;
+        for p in crop.pixels() {
+            let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+            luma_sum += (r + g + b) / 3.0;
+            if p[0] > 220 && p[1] > 220 && p[2] > 220 {
+                white_cnt += 1;
+            }
+        }
+        (luma_sum / total, white_cnt as f32 / total)
+    }
+
+    let sw_crop = crop_norm(img, btn_switch);
+    let sk_crop = crop_norm(img, btn_skill);
+    let (sw_luma, sw_white) = stats(&sw_crop);
+    let (sk_luma, sk_white) = stats(&sk_crop);
+    sw_luma > sk_luma + 12.0 && sw_white > sk_white + 0.08
+}
+
+/// Scans y in [0.10*h, 0.32*h] for battle detail / speed-compare cream popup headers
+/// with a dark card body beneath them.
+pub fn detect_cream_popup_headers(img: &RgbImage) -> Vec<(u32, u32, u32, u32)> {
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    if w < 100 || h < 100 {
+        return Vec::new();
+    }
+
+    let y_start = (h as f32 * 0.10).round() as usize;
+    let y_end = ((h as f32 * 0.32).round() as usize).min(h);
+    if y_end <= y_start {
+        return Vec::new();
+    }
+    let band_h = y_end - y_start;
+
+    let min_h_col = ((h as f32 * 0.055).round() as usize).max(16);
+    let min_h_run = ((h as f32 * 0.045).round() as usize).max(16);
+    let min_w = ((w as f32 * 0.18).round() as usize).max(32);
+
+    let mut cream_mask = vec![false; band_h * w];
+    let mut col_cnt = vec![0usize; w];
+    for dy in 0..band_h {
+        let y = (y_start + dy) as u32;
+        for x in 0..w {
+            let p = img.get_pixel(x as u32, y).0;
+            let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            let is_cream =
+                r >= 215 && g >= 210 && b >= 185 && (r - g).abs() <= 25 && (r - b) >= -5 && (r - b) <= 48;
+            if is_cream {
+                cream_mask[dy * w + x] = true;
+                col_cnt[x] += 1;
+            }
+        }
+    }
+
+    let mut cards = Vec::new();
+    let mut in_seg = false;
+    let mut seg_start = 0usize;
+    for x in 0..=w {
+        let ok = x < w && col_cnt[x] >= min_h_col;
+        if ok && !in_seg {
+            in_seg = true;
+            seg_start = x;
+        } else if !ok && in_seg {
+            in_seg = false;
+            let seg_w = x - seg_start;
+            if seg_w < min_w {
+                continue;
+            }
+
+            // Find first contiguous vertical run of rows with >35% cream coverage
+            let mut run_start: Option<usize> = None;
+            let mut run_end: usize = 0;
+            for dy in 0..band_h {
+                let mut row_hits = 0usize;
+                let row_off = dy * w;
+                for cx in seg_start..x {
+                    if cream_mask[row_off + cx] {
+                        row_hits += 1;
+                    }
+                }
+                let cov = row_hits as f32 / seg_w as f32;
+                if cov > 0.35 {
+                    if run_start.is_none() {
+                        run_start = Some(dy);
+                    }
+                    run_end = dy + 1;
+                } else if let Some(rs) = run_start {
+                    if run_end - rs >= min_h_run {
+                        break;
+                    }
+                    run_start = None;
+                }
+            }
+
+            let Some(rs) = run_start else {
+                continue;
+            };
+            if run_end - rs < min_h_run {
+                continue;
+            }
+
+            let y1 = y_start + rs;
+            let y2 = y_start + run_end;
+            let by1 = (y2 + ((h as f32 * 0.02).round() as usize)).min(h.saturating_sub(1));
+            let by2 = (y2 + ((h as f32 * 0.18).round() as usize)).min(h);
+            if by2 <= by1 {
+                continue;
+            }
+
+            let mut dark_cnt = 0usize;
+            let mut body_total = 0usize;
+            for by in by1..by2 {
+                for bx in seg_start..x {
+                    let p = img.get_pixel(bx as u32, by as u32).0;
+                    let mean = (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
+                    if mean < 70 {
+                        dark_cnt += 1;
+                    }
+                    body_total += 1;
+                }
+            }
+            if body_total > 0 && (dark_cnt as f32 / body_total as f32) > 0.45 {
+                cards.push((seg_start as u32, y1 as u32, x as u32, y2 as u32));
+            }
+        }
+    }
+
+    cards
+}
+
+fn crop_px(img: &RgbImage, x1: i32, y1: i32, x2: i32, y2: i32) -> RgbImage {
+    let w = img.width() as i32;
+    let h = img.height() as i32;
+    if w <= 1 || h <= 1 {
+        return RgbImage::new(1, 1);
+    }
+    let cx1 = x1.clamp(0, w - 1) as u32;
+    let cy1 = y1.clamp(0, h - 1) as u32;
+    let cx2 = x2.clamp(cx1 as i32 + 1, w) as u32;
+    let cy2 = y2.clamp(cy1 as i32 + 1, h) as u32;
+    imageops::crop_imm(img, cx1, cy1, cx2 - cx1, cy2 - cy1).to_image()
+}
+
+fn detect_speed_arrow(crop: &RgbImage) -> Option<String> {
+    let mut green_px = 0usize;
+    let mut red_px = 0usize;
+    for p in crop.pixels() {
+        let r = p[0] as i32;
+        let g = p[1] as i32;
+        let b = p[2] as i32;
+        if g > 150 && (g - r) > 40 && (g - b) > 40 {
+            green_px += 1;
+        } else if r > 160 && (r - g) > 45 && (r - b) > 45 {
+            red_px += 1;
+        }
+    }
+    if green_px >= 10 && green_px > red_px {
+        Some("up".to_string())
+    } else if red_px >= 10 && red_px > green_px {
+        Some("down".to_string())
+    } else {
+        None
+    }
 }
 
 impl BattleScreenParser {
@@ -167,6 +395,65 @@ impl BattleScreenParser {
         events
     }
 
+    pub fn parse_speed_compare_popup(
+        &self,
+        img: &RgbImage,
+    ) -> (bool, Option<SpeedCompareReading>) {
+        let cards = detect_cream_popup_headers(img);
+        if cards.is_empty() {
+            return (false, None);
+        }
+
+        for (x1, y1, x2, y2) in cards {
+            let cw = (x2 - x1) as f32;
+            let title_crop = crop_px(
+                img,
+                x1 as i32,
+                y1 as i32,
+                (x1 as f32 + cw * 0.65).round() as i32,
+                y2 as i32,
+            );
+            let title_txt = self.ocr.recognize(&title_crop, 0.0, false, false, false);
+            if title_txt.contains("速度") || title_txt.contains("对比") {
+                let self_crop = crop_px(
+                    img,
+                    (x1 as f32 + cw * 0.22).round() as i32,
+                    (y2 as f32 + cw * 0.11).round() as i32,
+                    (x1 as f32 + cw * 0.76).round() as i32,
+                    (y2 as f32 + cw * 0.23).round() as i32,
+                );
+                let raw_self = self.ocr.recognize(&self_crop, 0.0, true, true, true);
+                let self_speed = parse_speed_single(&raw_self);
+                let self_speed_trend = detect_speed_arrow(&self_crop);
+
+                let enemy_crop = crop_px(
+                    img,
+                    (x1 as f32 + cw * 0.22).round() as i32,
+                    (y2 as f32 + cw * 0.38).round() as i32,
+                    (x1 as f32 + cw * 0.82).round() as i32,
+                    (y2 as f32 + cw * 0.50).round() as i32,
+                );
+                let raw_enemy = self.ocr.recognize(&enemy_crop, 0.0, true, true, true);
+                let enemy_speed_range = parse_speed_range(&raw_enemy);
+
+                if self_speed.is_some() || enemy_speed_range.is_some() {
+                    return (
+                        true,
+                        Some(SpeedCompareReading {
+                            self_speed,
+                            enemy_speed_range,
+                            self_speed_trend,
+                            raw_self,
+                            raw_enemy,
+                        }),
+                    );
+                }
+            }
+        }
+
+        (true, None)
+    }
+
     pub fn parse(&self, img: &RgbImage, kb: &KnowledgeBase) -> BattleState {
         let ts = Local::now().format("%H:%M:%S").to_string();
 
@@ -244,9 +531,20 @@ impl BattleScreenParser {
             energy_max: Some(10),
         };
 
-        let in_battle = hp_max.is_some()
+        let self_hud_present = hp_max.is_some() || self_matched.is_some();
+        let enemy_hud_present = enemy_hp_pct.is_some() || enemy_matched.is_some();
+        let mut in_battle = hp_max.is_some()
             || enemy_hp_pct.is_some()
             || (self_matched.is_some() && enemy_matched.is_some());
+
+        let (detail_popup_open, speed_compare) = if in_battle || self_hud_present || enemy_hud_present {
+            self.parse_speed_compare_popup(img)
+        } else {
+            (false, None)
+        };
+        if !in_battle && speed_compare.is_some() {
+            in_battle = true;
+        }
 
         if !in_battle {
             return BattleState {
@@ -261,55 +559,83 @@ impl BattleScreenParser {
             };
         }
 
-        // 3. Check gather label / skill cards + action banners
-        let gather_text = self.read_roi(img, &self.rois.scene_gather_label, true, false, true);
-        let banner_events = self.parse_action_banners(img, kb, &ts);
+        let self_fainted_count = if self_hud_present {
+            count_red_dots(img, self.rois.self_team_dots.box_coords)
+        } else {
+            0
+        };
+        let enemy_fainted_count = if enemy_hud_present {
+            count_red_dots(img, self.rois.enemy_team_dots.box_coords)
+        } else {
+            0
+        };
+        let switch_menu_open = detect_switch_menu_open(
+            img,
+            self.rois.btn_switch.box_coords,
+            self.rois.btn_skill.box_coords,
+        );
 
+        let banner_events = self.parse_action_banners(img, kb, &ts);
+        let mut gather_text = String::new();
         let mut self_skills = Vec::new();
         let mut raw_skills_json = Vec::new();
-        let mut matched_skill_count = 0usize;
-        for sk_cfg in &self.rois.skills {
-            let raw_name = self.read_roi(img, &sk_cfg.name, false, false, true);
-            let raw_cost = self.read_roi(img, &sk_cfg.cost, true, true, true);
-            let raw_pwr = self.read_roi(img, &sk_cfg.power, true, true, false);
 
-            let canonical = kb.match_skill(&raw_name);
-            if canonical.is_some() {
-                matched_skill_count += 1;
-            }
-            let mut cost = parse_energy(&raw_cost);
-            let mut live_power = parse_power(&raw_pwr);
-            if let Some(canon) = &canonical {
-                if let Some(sk_obj) = kb.get_skill(canon) {
-                    if cost.is_none() {
-                        cost = Some(sk_obj.cost);
-                    }
-                    if matches!(sk_obj.category.as_str(), "防御" | "状态") && sk_obj.power.is_none() {
-                        live_power = None;
+        let scene = if self_unit.hp_current == Some(0) {
+            BattleScene::ForcedSwitch
+        } else if enemy_unit.hp_percent == Some(0.0) {
+            BattleScene::EnemyFainted
+        } else if switch_menu_open {
+            BattleScene::SwitchMenu
+        } else if detail_popup_open {
+            BattleScene::BattleAnimation
+        } else {
+            gather_text = self.read_roi(img, &self.rois.scene_gather_label, true, false, true);
+            let mut matched_skill_count = 0usize;
+            for sk_cfg in &self.rois.skills {
+                let raw_name = self.read_roi(img, &sk_cfg.name, false, false, true);
+                let raw_cost = self.read_roi(img, &sk_cfg.cost, true, true, true);
+                let raw_pwr = self.read_roi(img, &sk_cfg.power, true, true, false);
+
+                let canonical = kb.match_skill(&raw_name);
+                if canonical.is_some() {
+                    matched_skill_count += 1;
+                }
+                let mut cost = parse_energy(&raw_cost);
+                let mut live_power = parse_power(&raw_pwr);
+                if let Some(canon) = &canonical {
+                    if let Some(sk_obj) = kb.get_skill(canon) {
+                        if cost.is_none() {
+                            cost = Some(sk_obj.cost);
+                        }
+                        if matches!(sk_obj.category.as_str(), "防御" | "状态")
+                            && sk_obj.power.is_none()
+                        {
+                            live_power = None;
+                        }
                     }
                 }
+
+                self_skills.push(SkillSlotState {
+                    slot: sk_cfg.slot,
+                    raw_name: raw_name.clone(),
+                    name: canonical.unwrap_or(raw_name),
+                    cost,
+                    live_power,
+                    raw_power: raw_pwr.clone(),
+                });
+                raw_skills_json.push(json!({
+                    "slot": sk_cfg.slot,
+                    "name": self_skills.last().map(|s| s.raw_name.as_str()).unwrap_or(""),
+                    "cost": raw_cost,
+                    "power": raw_pwr,
+                }));
             }
 
-            self_skills.push(SkillSlotState {
-                slot: sk_cfg.slot,
-                raw_name: raw_name.clone(),
-                name: canonical.unwrap_or(raw_name),
-                cost,
-                live_power,
-                raw_power: raw_pwr.clone(),
-            });
-            raw_skills_json.push(json!({
-                "slot": sk_cfg.slot,
-                "name": self_skills.last().map(|s| s.raw_name.as_str()).unwrap_or(""),
-                "cost": raw_cost,
-                "power": raw_pwr,
-            }));
-        }
-
-        let scene = if gather_text.contains("聚能") || matched_skill_count >= 2 {
-            BattleScene::BattleTurnReady
-        } else {
-            BattleScene::BattleAnimation
+            if gather_text.contains("聚能") || matched_skill_count >= 2 {
+                BattleScene::BattleTurnReady
+            } else {
+                BattleScene::BattleAnimation
+            }
         };
 
         BattleState {
@@ -323,10 +649,19 @@ impl BattleScreenParser {
             auto_team_pets: Vec::new(),
             auto_team_slots: Vec::new(),
             enemy_defense_on_cd: false,
+            speed_compare,
+            self_exact_speed: None,
+            enemy_exact_speed_range: None,
+            self_fainted_count,
+            enemy_fainted_count,
+            self_fainted_pets: Vec::new(),
+            enemy_fainted_pets: Vec::new(),
             frame_size: (img.width(), img.height()),
             timestamp: ts,
             raw_ocr: json!({
                 "gather": gather_text,
+                "detail_popup_open": detail_popup_open,
+                "switch_menu_open": switch_menu_open,
                 "self": {
                     "hp": raw_self_hp,
                     "energy_hud": raw_self_en_hud,

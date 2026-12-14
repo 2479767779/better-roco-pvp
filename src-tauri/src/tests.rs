@@ -13,7 +13,10 @@ use crate::replay::{list_replays, save_replay, MatchReplay, ReplayTurn};
 use crate::sim_bridge::SimRuntime;
 use crate::team::default_user_team;
 use crate::vision::capture::load_image_rgb;
-use crate::vision::parser::BattleScreenParser;
+use crate::vision::ocr::{
+    parse_hp_pair, parse_hp_percent, parse_speed_range, parse_speed_single,
+};
+use crate::vision::parser::{count_red_dots, detect_switch_menu_open, BattleScreenParser};
 
 #[test]
 fn test_s5_bwiki_db_loaded() {
@@ -559,6 +562,7 @@ fn test_v06_sim_bridge_kill_line_and_random_team() {
         bloodline: "".into(),
         is_boss_form: false,
         hp_max_override: None,
+        exact_speed: None,
     });
 
     let (eff_team, is_random) = mem.effective_team(&saved_team, &kb);
@@ -584,4 +588,328 @@ fn test_v06_sim_bridge_kill_line_and_random_team() {
 
     assert!(!advice.enemy_counter_pool.is_empty());
     assert!(badges.iter().any(|b| b.title.contains("胜率")));
+}
+
+#[test]
+fn test_v07_speed_compare_and_faint_handling() {
+    let root = resolve_project_root();
+    let data_dir = root.join("data");
+    let kb = KnowledgeBase::load_from_dir(&data_dir).unwrap();
+    let sim = SimRuntime::load(&data_dir).expect("SimRuntime should load DB + PPO net");
+    let parser = BattleScreenParser::load(
+        &root.join("config").join("rois_16_9.json"),
+        &data_dir.join("models"),
+    )
+    .unwrap();
+
+    // 1. OCR helper edge cases: 0/403, single-digit 5/352, 0%, exact speed & speed range
+    assert_eq!(parse_hp_pair("0/403"), (Some(0), Some(403)));
+    assert_eq!(parse_hp_pair("5/352"), (Some(5), Some(352)));
+    assert_eq!(parse_hp_percent("0%"), Some(0.0));
+    assert_eq!(parse_hp_percent("O%"), Some(0.0));
+    assert_eq!(parse_speed_single("速度 234"), Some(234));
+    assert_eq!(parse_speed_range("速度 154~228"), Some((154, 228)));
+
+    // 2. Red-dot faint counter & switch-menu detector must have zero false positives on normal turn screenshots
+    let duck_img = load_image_rgb(&root.join("samples").join("pvp_sample_duck.jpg")).unwrap();
+    assert_eq!(
+        count_red_dots(&duck_img, parser.rois.self_team_dots.box_coords),
+        0
+    );
+    assert_eq!(
+        count_red_dots(&duck_img, parser.rois.enemy_team_dots.box_coords),
+        0
+    );
+    assert!(!detect_switch_menu_open(
+        &duck_img,
+        parser.rois.btn_switch.box_coords,
+        parser.rois.btn_skill.box_coords
+    ));
+
+    let turn_img = load_image_rgb(&root.join("samples").join("scenes").join("turn_ready.jpg")).unwrap();
+    assert_eq!(
+        count_red_dots(&turn_img, parser.rois.self_team_dots.box_coords),
+        0
+    );
+    assert_eq!(
+        count_red_dots(&turn_img, parser.rois.enemy_team_dots.box_coords),
+        0
+    );
+    assert!(!detect_switch_menu_open(
+        &turn_img,
+        parser.rois.btn_switch.box_coords,
+        parser.rois.btn_skill.box_coords
+    ));
+
+    // 3. SpeedCompare caching in MatchMemory -> TacticalAdvisor uses exact speed
+    let mut mem = MatchMemory::default();
+    let saved_team = default_user_team();
+    mem.update_from_state(
+        &BattleState {
+            scene: BattleScene::LeadSelection,
+            auto_team_pets: vec![
+                "鸭吉吉".into(),
+                "翼龙".into(),
+                "古卷执政官".into(),
+            ],
+            ..Default::default()
+        },
+        &kb,
+    );
+
+    let speed_frame = BattleState {
+        scene: BattleScene::BattleAnimation,
+        self_unit: UnitState {
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: Some(403),
+            hp_max: Some(403),
+            energy: Some(10),
+            ..Default::default()
+        },
+        enemy_unit: UnitState {
+            name: "影子剪纸".into(),
+            level: 60,
+            hp_percent: Some(100.0),
+            energy: Some(10),
+            ..Default::default()
+        },
+        speed_compare: Some(crate::models::SpeedCompareReading {
+            self_speed: Some(234),
+            enemy_speed_range: Some((154, 228)),
+            self_speed_trend: Some("up".into()),
+            raw_self: "速度 234".into(),
+            raw_enemy: "速度 154~228".into(),
+        }),
+        ..Default::default()
+    };
+    mem.update_from_state(&speed_frame, &kb);
+    assert_eq!(mem.self_exact_speed_by_pet.get("鸭吉吉").copied(), Some(234));
+    assert_eq!(
+        mem.enemy_exact_speed_range_by_pet.get("影子剪纸").copied(),
+        Some((154, 228))
+    );
+
+    let (eff_team, _) = mem.effective_team(&saved_team, &kb);
+    assert_eq!(eff_team.slots[0].exact_speed, Some(234));
+
+    let turn_after_popup = BattleState {
+        scene: BattleScene::BattleTurnReady,
+        self_unit: UnitState {
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: Some(403),
+            hp_max: Some(403),
+            energy: Some(10),
+            ..Default::default()
+        },
+        enemy_unit: UnitState {
+            name: "影子剪纸".into(),
+            level: 60,
+            hp_percent: Some(84.0),
+            energy: Some(8),
+            ..Default::default()
+        },
+        self_exact_speed: Some(234),
+        enemy_exact_speed_range: Some((154, 228)),
+        self_skills: vec![SkillSlotState {
+            slot: 1,
+            raw_name: "音波弹".into(),
+            name: "音波弹".into(),
+            cost: Some(1),
+            live_power: Some(112),
+            raw_power: "112".into(),
+        }],
+        ..Default::default()
+    };
+    let (advice_spd, _) =
+        TacticalAdvisor::analyze(&kb, &turn_after_popup, &parser.rois, Some(&eff_team), Some(&sim));
+    assert!(
+        advice_spd.speed_comparison.contains("⚡实测稳先手")
+            && advice_spd.speed_comparison.contains("234")
+            && advice_spd.speed_comparison.contains("154~228"),
+        "unexpected speed_comparison: {}",
+        advice_spd.speed_comparison
+    );
+
+    // 4. Mid-battle attach should NOT falsely mark active alive pet as fainted even if red dots > 0
+    let mut mid_mem = MatchMemory::default();
+    mid_mem.update_from_state(
+        &BattleState {
+            scene: BattleScene::BattleTurnReady,
+            self_unit: UnitState {
+                name: "翼龙".into(),
+                level: 60,
+                hp_current: Some(215),
+                hp_max: Some(352),
+                energy: Some(6),
+                ..Default::default()
+            },
+            enemy_unit: UnitState {
+                name: "影子剪纸".into(),
+                level: 60,
+                hp_percent: Some(84.0),
+                energy: Some(6),
+                ..Default::default()
+            },
+            self_fainted_count: 1,
+            enemy_fainted_count: 1,
+            ..Default::default()
+        },
+        &kb,
+    );
+    assert!(mid_mem.self_fainted_pets.is_empty());
+    assert!(mid_mem.enemy_fainted_pets.is_empty());
+
+    // Transition bump + pet swap catches skipped 0 HP frame; direct 0 HP catches self/enemy faint; revive unmarks
+    mid_mem.update_from_state(
+        &BattleState {
+            scene: BattleScene::BattleTurnReady,
+            self_unit: UnitState {
+                name: "古卷执政官".into(),
+                level: 60,
+                hp_current: Some(410),
+                hp_max: Some(410),
+                energy: Some(6),
+                ..Default::default()
+            },
+            enemy_unit: UnitState {
+                name: "影子剪纸".into(),
+                level: 60,
+                hp_percent: Some(0.0),
+                energy: Some(6),
+                ..Default::default()
+            },
+            self_fainted_count: 2,
+            enemy_fainted_count: 2,
+            ..Default::default()
+        },
+        &kb,
+    );
+    assert!(mid_mem.self_fainted_pets.contains(&"翼龙".to_string()));
+    assert!(mid_mem.enemy_fainted_pets.contains(&"影子剪纸".to_string()));
+
+    // Revive self-heal removes pet from fainted list
+    mid_mem.update_from_state(
+        &BattleState {
+            scene: BattleScene::BattleTurnReady,
+            self_unit: UnitState {
+                name: "翼龙".into(),
+                level: 60,
+                hp_current: Some(180),
+                hp_max: Some(352),
+                ..Default::default()
+            },
+            self_fainted_count: 1,
+            ..Default::default()
+        },
+        &kb,
+    );
+    assert!(!mid_mem.self_fainted_pets.contains(&"翼龙".to_string()));
+
+    // 5. EnemyFainted suppresses skill suggestions & skill badges
+    let enemy_fainted_state = BattleState {
+        scene: BattleScene::EnemyFainted,
+        self_unit: UnitState {
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: Some(403),
+            hp_max: Some(403),
+            energy: Some(6),
+            ..Default::default()
+        },
+        enemy_unit: UnitState {
+            name: "阿瓦鲨".into(),
+            level: 60,
+            hp_percent: Some(0.0),
+            energy: Some(6),
+            ..Default::default()
+        },
+        enemy_fainted_count: 2,
+        enemy_fainted_pets: vec!["阿瓦鲨".into()],
+        enemy_revealed_pets: vec!["阿瓦鲨".into(), "影子剪纸".into()],
+        ..Default::default()
+    };
+    let (advice_ef, badges_ef) =
+        TacticalAdvisor::analyze(&kb, &enemy_fainted_state, &parser.rois, Some(&eff_team), Some(&sim));
+    assert!(advice_ef.skill_evaluations.is_empty());
+    assert!(advice_ef.summary.contains("已阵亡"));
+    assert!(badges_ef.iter().all(|b| b.kind != "skill"));
+
+    // 6. ForcedSwitch & SwitchMenu exclude fainted pets from switch_recommendations and sim actions
+    let forced_state = BattleState {
+        scene: BattleScene::ForcedSwitch,
+        self_unit: UnitState {
+            name: "翼龙".into(),
+            level: 60,
+            hp_current: Some(0),
+            hp_max: Some(352),
+            energy: Some(6),
+            ..Default::default()
+        },
+        enemy_unit: UnitState {
+            name: "影子剪纸".into(),
+            level: 60,
+            hp_percent: Some(84.0),
+            energy: Some(6),
+            ..Default::default()
+        },
+        self_fainted_count: 2,
+        enemy_fainted_count: 2,
+        self_fainted_pets: vec!["鸭吉吉".into(), "翼龙".into()],
+        ..Default::default()
+    };
+    let (advice_fs, badges_fs) =
+        TacticalAdvisor::analyze(&kb, &forced_state, &parser.rois, Some(&eff_team), Some(&sim));
+    assert!(advice_fs.skill_evaluations.is_empty());
+    assert!(badges_fs.iter().all(|b| b.kind != "skill"));
+    assert!(
+        advice_fs
+            .switch_recommendations
+            .iter()
+            .all(|s| s.pet_name != "鸭吉吉" && s.pet_name != "翼龙"),
+        "fainted pets leaked into switch recommendations: {:?}",
+        advice_fs.switch_recommendations
+    );
+    assert!(advice_fs
+        .switch_recommendations
+        .iter()
+        .any(|s| s.pet_name == "古卷执政官"));
+
+    let sim_fs = advice_fs
+        .sim_advice
+        .expect("SimRuntime should run in ForcedSwitch");
+    assert!(
+        sim_fs
+            .top_actions
+            .iter()
+            .all(|a| a.action_kind == "switch" && !a.label.contains("鸭吉吉") && !a.label.contains("翼龙")),
+        "unexpected forced-switch sim actions: {:?}",
+        sim_fs.top_actions
+    );
+
+    // Optional local-only verification when caller supplies real screenshots via env vars
+    if let Ok(p1) = std::env::var("ROCO_VERIFY_SHOT1") {
+        let img1 = load_image_rgb(std::path::Path::new(&p1)).unwrap();
+        let st1 = parser.parse(&img1, &kb);
+        let sc1 = st1
+            .speed_compare
+            .as_ref()
+            .expect("shot1 should parse speed_compare popup");
+        assert_eq!(sc1.self_speed, Some(234), "shot1 self_speed mismatch: {sc1:?}");
+        assert_eq!(
+            sc1.enemy_speed_range,
+            Some((154, 228)),
+            "shot1 enemy_speed_range mismatch: {sc1:?}"
+        );
+        assert_eq!(st1.enemy_fainted_count, 2, "shot1 enemy_fainted_count");
+        assert!(st1.self_skills.is_empty(), "shot1 self_skills should be empty");
+    }
+    if let Ok(p2) = std::env::var("ROCO_VERIFY_SHOT2") {
+        let img2 = load_image_rgb(std::path::Path::new(&p2)).unwrap();
+        let st2 = parser.parse(&img2, &kb);
+        assert_eq!(st2.scene, BattleScene::SwitchMenu, "shot2 scene");
+        assert_eq!(st2.self_fainted_count, 2, "shot2 self_fainted_count");
+        assert_eq!(st2.enemy_fainted_count, 2, "shot2 enemy_fainted_count");
+    }
 }
