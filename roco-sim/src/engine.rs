@@ -6,9 +6,10 @@ use crate::effects::{
 use crate::math::{
     burn_tick_damage, calculate_hit_damage, freeze_lethal_threshold, leech_tick_damage,
     poison_tick_damage, stage_multiplier, starfall_execute_damage, stat_diff_ladder_power,
-    thorns_entry_damage, ResistRule, PVP_LEVEL,
+    thorns_entry_damage, type_multiplier, ResistRule, PVP_LEVEL,
 };
 use crate::state::{Action, BattleState, Side, TurnEvent, TurnPhase};
+use crate::traits::TraitEffect;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 
@@ -155,6 +156,15 @@ fn switch_to_slot(
     team.pets[old_idx].clear_on_switch_out();
     team.active = target_slot;
     team.pets[target_slot].revealed_to_opp = true;
+    let entry_spd: i32 = team.pets[target_slot]
+        .trait_effects
+        .iter()
+        .filter_map(|tr| match tr {
+            TraitEffect::OnEntrySpeedFlat(s) => Some(*s),
+            _ => None,
+        })
+        .sum();
+    team.pets[target_slot].stages.spd_flat += entry_spd;
     let pet_name = team.pets[target_slot].name.clone();
     events.push(TurnEvent::Switch {
         side,
@@ -440,7 +450,20 @@ fn apply_effect_op(
             stacks,
         } => {
             let s = resolve_side(target);
-            state.teams[s.idx()].marks.add_negative(mark, stacks);
+            let mut final_stacks = stacks;
+            if mark == NegativeMark::Starfall {
+                let extra: u32 = state.teams[actor.idx()]
+                    .active_pet()
+                    .trait_effects
+                    .iter()
+                    .filter_map(|tr| match tr {
+                        TraitEffect::StarfallBonusStacks(n) => Some(*n),
+                        _ => None,
+                    })
+                    .sum();
+                final_stacks += extra;
+            }
+            state.teams[s.idx()].marks.add_negative(mark, final_stacks);
         }
         EffectOp::DispelEnemyBuffs => {
             let opp = actor.opponent();
@@ -636,6 +659,26 @@ fn compute_skill_damage(
     if wind_marks > 0.0 {
         extra_mult *= 1.0 + 0.20 * wind_marks;
     }
+
+    // Attacker & defender traits
+    for tr in &att_pet.trait_effects {
+        match tr {
+            TraitEffect::LowCostPowerBoost { max_cost, mult } if sk.cost <= *max_cost => {
+                extra_mult *= *mult;
+            }
+            TraitEffect::TypePowerBoost { skill_type, mult } if skill_type == &sk.skill_type => {
+                extra_mult *= *mult;
+            }
+            _ => {}
+        }
+    }
+    let mut trait_dr = 1.0_f64;
+    for tr in &def_pet.trait_effects {
+        if let TraitEffect::DamageTakenMult(m) = tr {
+            trait_dr *= *m;
+        }
+    }
+    extra_mult *= trait_dr;
 
     let is_phys = sk.category == "物理" || (sk.counter_reflect && counter_hit);
     let (atk_stat, def_stat, stage_mult) = if is_phys {
@@ -1127,6 +1170,35 @@ pub fn step(
                                 &mut events,
                             );
                         }
+
+                        // Super-effective trait triggers (e.g. 最好的伙伴)
+                        let def_types = state.teams[o_idx].active_pet().types.clone();
+                        let t_mult = type_multiplier(
+                            &db.type_chart,
+                            &sk.skill_type,
+                            &def_types,
+                            cfg.resist_rule,
+                        );
+                        if t_mult >= 2.0 {
+                            let att_p = state.teams[a_idx].active_pet_mut();
+                            if att_p.alive {
+                                let traits_copy = att_p.trait_effects.clone();
+                                for tr in traits_copy {
+                                    if let TraitEffect::SuperEffectiveBoost {
+                                        stat_pct,
+                                        energy_gain,
+                                    } = tr
+                                    {
+                                        apply_stat_pct(att_p, StatKind::BothAtk, stat_pct);
+                                        apply_stat_pct(att_p, StatKind::BothDef, stat_pct);
+                                        att_p.stages.spd_pct =
+                                            (att_p.stages.spd_pct + stat_pct).min(1.0);
+                                        att_p.energy =
+                                            (att_p.energy + energy_gain).min(att_p.energy_max);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1269,6 +1341,19 @@ pub fn step(
         if pet.alive {
             if photo > 0 || cfg.natural_energy_regen > 0 {
                 pet.energy = (pet.energy + photo + cfg.natural_energy_regen).min(pet.energy_max);
+            }
+            let tr_copy = pet.trait_effects.clone();
+            for tr in tr_copy {
+                match tr {
+                    TraitEffect::EndTurnHealPct(pct) => {
+                        let heal = (pet.max_hp as f64 * pct).round() as i32;
+                        pet.hp = (pet.hp + heal).min(pet.max_hp);
+                    }
+                    TraitEffect::EndTurnEnergy(en) => {
+                        pet.energy = (pet.energy + en).clamp(0, pet.energy_max);
+                    }
+                    _ => {}
+                }
             }
             pet.defense_on_cd = used_defense_this_turn[s_idx];
             pet.cannot_switch_turns = pet.cannot_switch_turns.saturating_sub(1);

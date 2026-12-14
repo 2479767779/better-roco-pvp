@@ -1,6 +1,7 @@
 use crate::data::{SimDatabase, TeamSlotSpec};
 use crate::effects::{MacroCategory, NegativeMark, PositiveMark, Weather};
 use crate::math::{compute_stats, CombatStats, PVP_LEVEL};
+use crate::traits::{compile_traits, TraitEffect};
 use serde::{Deserialize, Serialize};
 
 pub const NUM_ACTIONS: usize = 13;
@@ -199,6 +200,7 @@ pub struct PetInstance {
     pub temp_cost_penalty: i32,
     pub revealed_to_opp: bool,
     pub revealed_skills: [bool; 4],
+    pub trait_effects: Vec<TraitEffect>,
 }
 
 impl PetInstance {
@@ -379,9 +381,15 @@ fn build_team_state(db: &SimDatabase, specs: &[TeamSlotSpec]) -> Result<TeamStat
             temp_cost_penalty: 0,
             revealed_to_opp: false,
             revealed_skills: [false; 4],
+            trait_effects: compile_traits(&sp.traits),
         });
     }
     pets[0].revealed_to_opp = true;
+    for tr in &pets[0].trait_effects.clone() {
+        if let TraitEffect::OnEntrySpeedFlat(spd) = tr {
+            pets[0].stages.spd_flat += *spd;
+        }
+    }
     Ok(TeamState {
         pets,
         active: 0,

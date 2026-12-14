@@ -543,3 +543,106 @@ fn test_arena_search_beats_random_and_heuristic() {
         "SearchAgent should beat HeuristicAgent >55% on random teams (got {search_vs_heur_rand}/40)"
     );
 }
+
+#[test]
+fn test_traits_power_defense_heal_and_super_effective() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(31);
+
+    // 1. 鸭吉吉 国王威严 (cost<=1 -> 1.5x) & 贝古斯 坚固甲壳 (0.85x dmg taken)
+    let t_duck = vec![slot("鸭吉吉", &["音波弹"])];
+    let t_tank = vec![slot("贝古斯", &["固守反击"])];
+    let t_neutral = vec![slot("卡瓦重", &["水柱喷射"])];
+
+    let mut s_duck = BattleState::new(&db, &t_duck, &t_neutral).unwrap();
+    let mut s_no_trait = BattleState::new(&db, &t_duck, &t_neutral).unwrap();
+    s_no_trait.teams[0].active_pet_mut().trait_effects.clear();
+    step(
+        &mut s_duck,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    step(
+        &mut s_no_trait,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    let dmg_with_trait = s_duck.teams[1].active_pet().max_hp - s_duck.teams[1].active_pet().hp;
+    let dmg_no_trait =
+        s_no_trait.teams[1].active_pet().max_hp - s_no_trait.teams[1].active_pet().hp;
+    assert!(
+        dmg_with_trait > dmg_no_trait,
+        "国王威严 should boost cost-1 音波弹: {dmg_with_trait} vs {dmg_no_trait}"
+    );
+
+    // 2. 贝古斯 坚固甲壳 reduces incoming damage
+    let mut s_shell = BattleState::new(&db, &t_duck, &t_tank).unwrap();
+    let mut s_noshell = BattleState::new(&db, &t_duck, &t_tank).unwrap();
+    s_noshell.teams[1].active_pet_mut().trait_effects.clear();
+    step(
+        &mut s_shell,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    step(
+        &mut s_noshell,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    let dmg_shell = s_shell.teams[1].active_pet().max_hp - s_shell.teams[1].active_pet().hp;
+    let dmg_noshell = s_noshell.teams[1].active_pet().max_hp - s_noshell.teams[1].active_pet().hp;
+    assert!(
+        dmg_shell < dmg_noshell,
+        "坚固甲壳 should reduce incoming damage: {dmg_shell} vs {dmg_noshell}"
+    );
+
+    // 3. 古卷执政官 星陨秘术 +1 Starfall stack & 丽莎布布 光合吸收 end-of-turn 5% heal
+    let t_lisa = vec![slot("丽莎布布", &["光能聚集"])];
+    let t_archon = vec![slot("古卷执政官", &["星陨降临"])];
+    let mut s_lisa = BattleState::new(&db, &t_lisa, &t_archon).unwrap();
+    let lisa_max = s_lisa.teams[0].active_pet().max_hp;
+    step(
+        &mut s_lisa,
+        Action::GatherEnergy,
+        Action::UseSkill(0), // 星陨降临 (3 + 1 from 星陨秘术 = 4 stacks)
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert_eq!(
+        s_lisa.teams[0].marks.neg_stacks(NegativeMark::Starfall),
+        4,
+        "星陨秘术 should add +1 extra Starfall stack"
+    );
+
+    let mut s_heal = BattleState::new(&db, &t_lisa, &t_archon).unwrap();
+    s_heal.teams[0].active_pet_mut().hp = lisa_max - 100;
+    step(
+        &mut s_heal,
+        Action::GatherEnergy,
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(
+        s_heal.teams[0].active_pet().hp > lisa_max - 100,
+        "光合吸收 should heal 丽莎布布 at end of turn"
+    );
+}

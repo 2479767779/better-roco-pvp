@@ -4,6 +4,7 @@ pub mod effects;
 pub mod engine;
 pub mod math;
 pub mod state;
+pub mod traits;
 
 #[cfg(test)]
 mod tests;
