@@ -982,3 +982,34 @@ fn test_v08_roi_cache_and_hud_stability_gate() {
         "expected warm cache ({warm_ms:.2} ms) to be faster than cold pass ({cold_ms:.2} ms)"
     );
 }
+
+#[test]
+fn test_s5_meta_teams_valid_in_kb() {
+    let root = resolve_project_root();
+    let kb = KnowledgeBase::load_from_dir(&root.join("data")).unwrap();
+    let teams = crate::load_meta_teams(&root);
+    assert!(teams.len() >= 5, "expected >= 5 S5 meta teams, got {}", teams.len());
+
+    for t in &teams {
+        assert_eq!(t.slots.len(), 6, "team {} should have 6 slots", t.name);
+        for slot in &t.slots {
+            assert!(
+                kb.get_pet(&slot.pet_name).is_some(),
+                "meta pet {} in team {} missing from KnowledgeBase",
+                slot.pet_name,
+                t.name
+            );
+            assert!(
+                slot.ivs.len() <= 3,
+                "meta pet {} has >3 IVs: {:?}",
+                slot.pet_name,
+                slot.ivs
+            );
+            assert!(
+                !slot.skills.is_empty(),
+                "meta pet {} should list recommended skills",
+                slot.pet_name
+            );
+        }
+    }
+}

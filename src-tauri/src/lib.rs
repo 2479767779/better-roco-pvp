@@ -16,7 +16,10 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use dispatcher::{align_hud_to_rect, build_hud_status, spawn_live_loop, AppEngine, GAME_KEYWORDS};
 use knowledge::{resolve_project_root, KnowledgeBase};
 use memory::MatchMemory;
-use models::{AnalysisPayload, HudStatusPayload, PetData, SkillData, TeamPetBuild, UserTeamConfig};
+use models::{
+    AnalysisPayload, HudStatusPayload, MetaTeamPreset, PetData, SkillData, TeamPetBuild,
+    UserTeamConfig,
+};
 use sim_bridge::SimRuntime;
 use std::fs;
 use std::path::PathBuf;
@@ -550,6 +553,19 @@ fn apply_live_team_to_preset(engine: State<'_, ManagedEngine>) -> Result<UserTea
     Ok(effective)
 }
 
+pub fn load_meta_teams(project_root: &std::path::Path) -> Vec<MetaTeamPreset> {
+    let path = project_root.join("data").join("meta_teams.json");
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_meta_teams(engine: State<'_, ManagedEngine>) -> Vec<MetaTeamPreset> {
+    load_meta_teams(&engine.0.project_root)
+}
+
 #[tauri::command]
 fn toggle_pet_fainted(
     app: AppHandle,
@@ -662,6 +678,7 @@ pub fn run() {
             update_live_team_slot,
             apply_live_team_to_preset,
             toggle_pet_fainted,
+            get_meta_teams,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

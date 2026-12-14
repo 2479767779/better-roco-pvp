@@ -6,6 +6,7 @@ import type {
   AnalysisPayload,
   HudStatusPayload,
   MarkData,
+  MetaTeamPreset,
   PetData,
   ReplaySummary,
   SkillData,
@@ -234,7 +235,7 @@ const SCENE_LABELS: Record<string, string> = {
 
 export function App() {
   const [tab, setTab] = useState<"battle" | "team" | "dex">("battle");
-  const [teamSubTab, setTeamSubTab] = useState<"live" | "preset">("live");
+  const [teamSubTab, setTeamSubTab] = useState<"live" | "preset" | "meta">("live");
   const [payload, setPayload] = useState<AnalysisPayload | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [liveActive, setLiveActive] = useState(false);
@@ -244,6 +245,7 @@ export function App() {
   const [imagePathInput, setImagePathInput] = useState("");
   const [knowledge, setKnowledge] = useState<KnowledgeSummary | null>(null);
   const [userTeam, setUserTeam] = useState<UserTeamConfig | null>(null);
+  const [metaTeams, setMetaTeams] = useState<MetaTeamPreset[]>([]);
   const [teamSaveMsg, setTeamSaveMsg] = useState("");
 
   const [dexQuery, setDexQuery] = useState("");
@@ -266,6 +268,10 @@ export function App() {
 
     invoke<UserTeamConfig>("get_user_team")
       .then(setUserTeam)
+      .catch(() => {});
+
+    invoke<MetaTeamPreset[]>("get_meta_teams")
+      .then(setMetaTeams)
       .catch(() => {});
 
     refreshWindowStatus();
@@ -501,6 +507,33 @@ export function App() {
         petName,
       });
       if (updated) setPayload(updated);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  async function handleApplyMetaTeam(preset: MetaTeamPreset) {
+    setErrorMsg("");
+    setTeamSaveMsg("");
+    const nextTeam: UserTeamConfig = {
+      team_name: preset.name,
+      slots: preset.slots.map((s) => ({
+        pet_name: s.pet_name,
+        nature: s.nature,
+        ivs: s.ivs.slice(0, 3),
+        skills: s.skills.slice(0, 4),
+        bloodline: s.bloodline || "",
+        is_boss_form: false,
+      })),
+    };
+    try {
+      const updated = await invoke<AnalysisPayload | null>("save_user_team", {
+        teamCfg: nextTeam,
+      });
+      setUserTeam(nextTeam);
+      if (updated) setPayload(updated);
+      setTeamSubTab("preset");
+      setTeamSaveMsg(`已将「${preset.name}」一键导入为我的固定队预设（data/user_team.json）`);
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -1017,7 +1050,7 @@ export function App() {
         {tab === "team" && userTeam && (
           <div className="card">
             <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button
                   className={`tab-btn ${teamSubTab === "live" ? "active" : ""}`}
                   onClick={() => setTeamSubTab("live")}
@@ -1031,12 +1064,19 @@ export function App() {
                 >
                   📌 我的固定队预设
                 </button>
+                <button
+                  className={`tab-btn ${teamSubTab === "meta" ? "active" : ""}`}
+                  onClick={() => setTeamSubTab("meta")}
+                >
+                  🔥 版本热门阵容 (S5)
+                </button>
               </div>
-              {teamSubTab === "live" ? (
+              {teamSubTab === "live" && (
                 <button className="btn secondary" onClick={handleApplyLiveToPreset}>
                   将本局阵容存入固定队
                 </button>
-              ) : (
+              )}
+              {teamSubTab === "preset" && (
                 <button className="btn" onClick={handleSaveTeam}>
                   保存队伍配置并重算
                 </button>
@@ -1047,7 +1087,69 @@ export function App() {
               <div style={{ color: "#4ade80", fontSize: 12, marginBottom: 8 }}>{teamSaveMsg}</div>
             )}
 
-            {teamSubTab === "live" ? (
+            {teamSubTab === "meta" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                  结合 S5「圣龙宝藏」赛季高分段攻略与本地图鉴库核对整理，点击任意阵容右上角即可一键导入固定队预设：
+                </div>
+                {metaTeams.map((mt) => (
+                  <div className="card" key={mt.id} style={{ background: "#121722" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span className={`pill ${mt.tier === "T0" ? "best" : ""}`}>{mt.tier}</span>
+                        <b style={{ fontSize: 14, color: "#f8fafc" }}>{mt.name}</b>
+                        <span className="pill">{mt.playstyle}</span>
+                      </div>
+                      <button className="btn" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => handleApplyMetaTeam(mt)}>
+                        ⚡ 一键导入为固定队预设
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 8 }}>{mt.summary}</div>
+                    <div className="grid-2" style={{ gap: 8 }}>
+                      {mt.slots.map((s, sIdx) => (
+                        <div
+                          key={`${mt.id}_${s.pet_name}_${sIdx}`}
+                          style={{
+                            background: "#0d121d",
+                            border: "1px solid #222a3a",
+                            borderRadius: 8,
+                            padding: "8px 10px",
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                            <b style={{ color: "#7dd3fc" }}>
+                              #{sIdx + 1} {s.pet_name}
+                            </b>
+                            <span className="pill">{s.role}</span>
+                          </div>
+                          <div style={{ color: "#e2e8f0", fontSize: 11 }}>
+                            性格：<b>{s.nature}</b> · 天分：{s.ivs.map((k) => IV_KEYS.find((x) => x.key === k)?.label ?? k).join(" / ")}
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                            {s.skills.map((sk) => (
+                              <span key={sk} className="pill">
+                                {sk}
+                              </span>
+                            ))}
+                          </div>
+                          {s.note && (
+                            <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 4 }}>{s.note}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {mt.tips.length > 0 && (
+                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #1e2534", fontSize: 11, color: "#fbbf24" }}>
+                        {mt.tips.map((tip, tIdx) => (
+                          <div key={tIdx}>★ {tip}</div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : teamSubTab === "live" ? (
               <div>
                 <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 10 }}>
                   {payload?.is_random_team_mode

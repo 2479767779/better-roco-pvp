@@ -150,6 +150,27 @@ export interface UserTeamConfig {
   slots: TeamPetBuild[];
 }
 
+export interface MetaTeamSlot {
+  pet_name: string;
+  role: string;
+  nature: string;
+  ivs: string[];
+  skills: string[];
+  bloodline: string;
+  note: string;
+}
+
+export interface MetaTeamPreset {
+  id: string;
+  name: string;
+  tier: string;
+  season: string;
+  playstyle: string;
+  summary: string;
+  tips: string[];
+  slots: MetaTeamSlot[];
+}
+
 export interface AbilityData {
   name: string;
   description: string;

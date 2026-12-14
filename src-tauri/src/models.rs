@@ -99,6 +99,34 @@ pub struct UserTeamConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaTeamSlot {
+    pub pet_name: String,
+    pub role: String,
+    pub nature: String,
+    #[serde(default)]
+    pub ivs: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub bloodline: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaTeamPreset {
+    pub id: String,
+    pub name: String,
+    pub tier: String,
+    pub season: String,
+    pub playstyle: String,
+    pub summary: String,
+    #[serde(default)]
+    pub tips: Vec<String>,
+    pub slots: Vec<MetaTeamSlot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwitchCandidate {
     pub pet_name: String,
     pub types: Vec<String>,
