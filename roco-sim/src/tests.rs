@@ -2,6 +2,7 @@ use crate::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
 use crate::data::{SimDatabase, TeamSlotSpec};
 use crate::effects::{MacroCategory, NegativeMark, PositiveMark, StatDiffKind};
 use crate::engine::{step, SimConfig};
+use crate::mcts::ISMctsAgent;
 use crate::math::{
     compute_stats, freeze_lethal_threshold, starfall_execute_damage, stat_diff_ladder_power,
     type_multiplier, BaseStats, ResistRule, PVP_LEVEL,
@@ -644,5 +645,70 @@ fn test_traits_power_defense_heal_and_super_effective() {
     assert!(
         s_heal.teams[0].active_pet().hp > lisa_max - 100,
         "光合吸收 should heal 丽莎布布 at end of turn"
+    );
+}
+
+#[test]
+fn test_ismcts_beats_random_and_heuristic() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig::default();
+    let mut rng = ChaCha8Rng::seed_from_u64(2026);
+
+    let mut run_matchup =
+        |p1: &mut dyn Agent, p2: &mut dyn Agent, games: usize, random_teams: bool| -> usize {
+            let mut p1_wins = 0usize;
+            for _ in 0..games {
+                let (t1, t2) = if random_teams {
+                    (
+                        db.random_valid_team(&mut rng, 6),
+                        db.random_valid_team(&mut rng, 6),
+                    )
+                } else {
+                    (db.default_meta_team_a(), db.default_meta_team_a())
+                };
+                let mut st = BattleState::new(&db, &t1, &t2).unwrap();
+                for _ in 0..250 {
+                    if matches!(st.phase, TurnPhase::Finished { .. }) {
+                        break;
+                    }
+                    let a1 = p1.select_action(&st, Side::P1, &db, &cfg, &mut rng);
+                    let a2 = p2.select_action(&st, Side::P2, &db, &cfg, &mut rng);
+                    let res = step(&mut st, a1, a2, &db, &cfg, &mut rng);
+                    if res.done {
+                        break;
+                    }
+                }
+                if matches!(
+                    st.phase,
+                    TurnPhase::Finished {
+                        winner: Some(Side::P1)
+                    }
+                ) {
+                    p1_wins += 1;
+                }
+            }
+            p1_wins
+        };
+
+    let mut mcts = ISMctsAgent::default();
+    let mut rand_a = RandomAgent;
+    let mut heur = HeuristicAgent;
+
+    let vs_rand = run_matchup(&mut mcts, &mut rand_a, 20, true);
+    assert!(
+        vs_rand >= 18,
+        "ISMctsAgent should beat RandomAgent >=90% (got {vs_rand}/20)"
+    );
+
+    let vs_mirror = run_matchup(&mut mcts, &mut heur, 20, false);
+    assert!(
+        vs_mirror >= 15,
+        "ISMctsAgent should beat HeuristicAgent >=75% on mirror (got {vs_mirror}/20)"
+    );
+
+    let vs_heur_rand = run_matchup(&mut mcts, &mut heur, 40, true);
+    assert!(
+        vs_heur_rand >= 23,
+        "ISMctsAgent should beat HeuristicAgent >=58% on random teams (got {vs_heur_rand}/40)"
     );
 }

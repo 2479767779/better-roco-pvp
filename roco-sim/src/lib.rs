@@ -3,6 +3,7 @@ pub mod data;
 pub mod effects;
 pub mod engine;
 pub mod math;
+pub mod mcts;
 pub mod state;
 pub mod traits;
 

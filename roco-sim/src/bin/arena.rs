@@ -3,15 +3,17 @@ use rand_chacha::ChaCha8Rng;
 use roco_sim::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
 use roco_sim::data::SimDatabase;
 use roco_sim::engine::{step, SimConfig};
+use roco_sim::mcts::ISMctsAgent;
 use roco_sim::state::{BattleState, Side, TurnEvent, TurnPhase};
 use std::time::Instant;
 
 fn make_agent(kind: &str) -> Box<dyn Agent> {
     match kind {
         "search" => Box::new(SearchAgent::default()),
+        "mcts" => Box::new(ISMctsAgent::default()),
         "heuristic" => Box::new(HeuristicAgent),
         "random" => Box::new(RandomAgent),
-        other => panic!("Unknown agent kind '{other}'. Use search | heuristic | random."),
+        other => panic!("Unknown agent kind '{other}'. Use search | mcts | heuristic | random."),
     }
 }
 
