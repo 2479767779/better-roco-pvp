@@ -1,0 +1,545 @@
+use crate::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
+use crate::data::{SimDatabase, TeamSlotSpec};
+use crate::effects::{MacroCategory, NegativeMark, PositiveMark, StatDiffKind};
+use crate::engine::{step, SimConfig};
+use crate::math::{
+    compute_stats, freeze_lethal_threshold, starfall_execute_damage, stat_diff_ladder_power,
+    type_multiplier, BaseStats, ResistRule, PVP_LEVEL,
+};
+use crate::state::{Action, BattleState, Side, TurnEvent, TurnPhase, OBS_DIM};
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+
+fn slot(pet: &str, skills: &[&str]) -> TeamSlotSpec {
+    TeamSlotSpec {
+        pet_name: pet.to_string(),
+        nature: "平衡".to_string(),
+        ivs: vec!["hp".into(), "matk".into(), "spd".into()],
+        skills: skills.iter().map(|s| s.to_string()).collect(),
+        bloodline: String::new(),
+    }
+}
+
+#[test]
+fn test_db_loads_and_compiles_all_skills() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    assert!(db.pets.len() >= 600, "pets={}", db.pets.len());
+    assert!(db.skills.len() >= 600, "skills={}", db.skills.len());
+
+    let sound = &db.skills[db.skill_id("音波弹").unwrap()];
+    assert_eq!(sound.cost, 1);
+    assert!(sound.is_combo_skill);
+    assert_eq!(sound.macro_cat, MacroCategory::Attack);
+
+    let wing = &db.skills[db.skill_id("羽翼庇护").unwrap()];
+    assert_eq!(wing.macro_cat, MacroCategory::Defense);
+    assert!((wing.damage_reduction - 0.70).abs() < 1e-6);
+    assert_eq!(wing.counter_target, Some(MacroCategory::Attack));
+
+    let quick = &db.skills[db.skill_id("快速移动").unwrap()];
+    assert_eq!(quick.counter_target, Some(MacroCategory::Defense));
+    assert!(quick.counter_replaces_base);
+
+    let punish = &db.skills[db.skill_id("当头棒喝").unwrap()];
+    assert_eq!(punish.switch_punish_power, 100);
+
+    let ice_spike = &db.skills[db.skill_id("冰刺").unwrap()];
+    assert_eq!(ice_spike.counter_target, Some(MacroCategory::Status));
+
+    let feather = &db.skills[db.skill_id("羽毛舞").unwrap()];
+    assert!(feather.is_swift);
+
+    let flash = &db.skills[db.skill_id("闪击").unwrap()];
+    assert_eq!(flash.stat_diff_scaling, Some(StatDiffKind::Speed));
+}
+
+#[test]
+fn test_formula_v3_math_and_ladder() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+
+    // roco-claude verified example: base 100, iv 10, timid (+spd 1.2) -> 234
+    let base = BaseStats {
+        hp: 100,
+        atk: 100,
+        matk: 100,
+        def: 100,
+        mdef: 100,
+        spd: 100,
+    };
+    let st = compute_stats(&base, PVP_LEVEL, "胆小", &["spd".into()]);
+    assert_eq!(st.spd, 234);
+
+    assert_eq!(
+        type_multiplier(&db.type_chart, "光", &["幽".into()], ResistRule::Multiplicative),
+        2.0
+    );
+    assert_eq!(
+        type_multiplier(
+            &db.type_chart,
+            "火",
+            &["草".into(), "冰".into()],
+            ResistRule::Multiplicative
+        ),
+        3.0
+    );
+    assert_eq!(
+        type_multiplier(
+            &db.type_chart,
+            "草",
+            &["火".into(), "龙".into()],
+            ResistRule::Multiplicative
+        ),
+        0.25
+    );
+    assert!(
+        (type_multiplier(
+            &db.type_chart,
+            "草",
+            &["火".into(), "龙".into()],
+            ResistRule::Harmonic
+        ) - (1.0 / 3.0))
+            .abs()
+            < 1e-6
+    );
+
+    assert_eq!(stat_diff_ladder_power(-5), 60);
+    assert_eq!(stat_diff_ladder_power(0), 100);
+    assert_eq!(stat_diff_ladder_power(15), 130);
+    assert_eq!(stat_diff_ladder_power(120), 200);
+
+    assert_eq!(starfall_execute_damage(1), 1);
+    assert_eq!(starfall_execute_damage(10), 316);
+    assert_eq!(freeze_lethal_threshold(400, 5), 100);
+}
+
+#[test]
+fn test_waterfall_switch_hazards_and_switch_punish() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(1);
+
+    let t1 = vec![
+        slot("音速犬", &["当头棒喝", "炽热冲锋"]),
+        slot("贝古斯", &["固守反击"]),
+    ];
+    let t2 = vec![
+        slot("鸭吉吉", &["音波弹", "快速移动"]),
+        slot("卡瓦重", &["水柱喷射"]),
+    ];
+
+    // Case A: P2 stays in while P1 uses 当头棒喝
+    let mut s_stay = BattleState::new(&db, &t1, &t2).unwrap();
+    step(
+        &mut s_stay,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    let stay_dmg = s_stay.teams[1].pets[0].max_hp - s_stay.teams[1].pets[0].hp;
+
+    // Case B: P2 switches to 卡瓦重 while P1 uses 当头棒喝 (+100 power!) with 棘刺印记
+    let mut s_sw = BattleState::new(&db, &t1, &t2).unwrap();
+    s_sw.teams[1].marks.add_negative(NegativeMark::Thorns, 1);
+    let res = step(
+        &mut s_sw,
+        Action::UseSkill(0),
+        Action::Switch(1),
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(res
+        .events
+        .iter()
+        .any(|e| matches!(e, TurnEvent::HazardDamage { source: "棘刺印记", .. })));
+    let kawa_dmg = s_sw.teams[1].pets[1].max_hp - s_sw.teams[1].pets[1].hp;
+    assert!(kawa_dmg > stay_dmg, "kawa_dmg={kawa_dmg} <= stay_dmg={stay_dmg}");
+
+    // Case C: 降灵印记 replaces 棘刺印记 (1 negative mark rule) and drains 1 energy on switch-in
+    let mut s_soul = BattleState::new(&db, &t1, &t2).unwrap();
+    s_soul.teams[1].marks.add_negative(NegativeMark::Thorns, 1);
+    s_soul.teams[1]
+        .marks
+        .add_negative(NegativeMark::SoulDrain, 1);
+    assert_eq!(s_soul.teams[1].marks.neg_stacks(NegativeMark::Thorns), 0);
+    let res_soul = step(
+        &mut s_soul,
+        Action::GatherEnergy,
+        Action::Switch(1),
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(res_soul
+        .events
+        .iter()
+        .any(|e| matches!(e, TurnEvent::HazardDamage { source: "降灵印记", .. })));
+    assert_eq!(s_soul.teams[1].active_pet().energy, 9);
+}
+
+#[test]
+fn test_swift_auto_cast_on_switch_in() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(2);
+
+    let t1 = vec![
+        slot("贝古斯", &["固守反击"]),
+        slot("鸭吉吉", &["翼击", "音波弹"]),
+    ];
+    let t2 = vec![slot("丽莎布布", &["光能聚集"])];
+
+    let mut state = BattleState::new(&db, &t1, &t2).unwrap();
+    let res = step(
+        &mut state,
+        Action::Switch(1),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+
+    assert!(
+        res.events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::SwiftTrigger { skill_name, .. } if skill_name == "翼击")),
+        "expected SwiftTrigger for 翼击, got {:?}",
+        res.events
+    );
+    // 翼击 hit 丽莎布布 in the same turn as switch!
+    assert!(state.teams[1].active_pet().hp < state.teams[1].active_pet().max_hp);
+}
+
+#[test]
+fn test_counter_priority_interrupt_and_defense_cd() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(3);
+
+    // Slow 锤头怪 with 截拳 (counter Status + interrupt) vs fast 鸭吉吉 using 热身运动 (Status)
+    let t1 = vec![slot("锤头怪", &["截拳", "防御"])];
+    let t2 = vec![slot("鸭吉吉", &["热身运动", "音波弹"])];
+
+    let mut state = BattleState::new(&db, &t1, &t2).unwrap();
+    let res = step(
+        &mut state,
+        Action::UseSkill(0), // 截拳
+        Action::UseSkill(0), // 热身运动
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(
+        res.events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Interrupted { side: Side::P2, .. })),
+        "expected P2 interrupted by 截拳: {:?}",
+        res.events
+    );
+    assert_eq!(state.teams[1].active_pet().combo_bonus, 0);
+
+    // Now P1 uses 防御 -> defense_on_cd becomes true next turn, disabling Defense in legal_actions
+    step(
+        &mut state,
+        Action::UseSkill(1), // 防御
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(state.teams[0].active_pet().defense_on_cd);
+    let mask = state.legal_actions(Side::P1, &db);
+    assert!(!mask[1], "Defense skill slot 1 should be disabled while on CD");
+
+    // Next turn P1 uses 截拳 -> defense_on_cd clears
+    step(
+        &mut state,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(!state.teams[0].active_pet().defense_on_cd);
+}
+
+#[test]
+fn test_freeze_immediate_ko_and_dot_phase6() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(4);
+
+    // 1. Freeze immediate execution in Phase 4.1 + Ice immunity
+    let t1 = vec![slot("鸭吉吉", &["音波弹", "星陨降临", "光合作用"])];
+    let t2 = vec![
+        slot("丽莎布布", &["光能聚集"]),
+        slot("卡瓦重", &["水柱喷射"]),
+    ];
+    let mut state = BattleState::new(&db, &t1, &t2).unwrap();
+    // Set P2 丽莎布布 HP just above 10% and give 4 stacks of Freeze (20% threshold) -> hit triggers immediate KO!
+    let max_hp = state.teams[1].active_pet().max_hp;
+    state.teams[1].active_pet_mut().hp = (max_hp as f64 * 0.18) as i32;
+    state.teams[1].active_pet_mut().debuffs.freeze = 4;
+
+    let res = step(
+        &mut state,
+        Action::UseSkill(0),
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(!state.teams[1].pets[0].alive);
+    assert!(matches!(
+        state.phase,
+        TurnPhase::ForcedSwitch {
+            p1_needs: false,
+            p2_needs: true
+        }
+    ));
+    let _ = res;
+
+    // 2. Burn, Poison, Leech Phase 6 ticks + Photosynthesis Phase 7 + single-mark replacement + Starfall detonate
+    let mut s2 = BattleState::new(&db, &t1, &t2).unwrap();
+    s2.teams[0]
+        .marks
+        .add_positive(PositiveMark::Photosynthesis, 1);
+    s2.teams[0].active_pet_mut().energy = 5;
+    s2.teams[1].active_pet_mut().debuffs.burn = 2;
+    s2.teams[1].active_pet_mut().debuffs.poison = 1;
+    s2.teams[1].marks.add_negative(NegativeMark::Starfall, 5);
+    // Replace negative mark with Thorns -> only 1 negative mark exists!
+    s2.teams[1].marks.add_negative(NegativeMark::Thorns, 1);
+    assert_eq!(s2.teams[1].marks.neg_stacks(NegativeMark::Starfall), 0);
+    assert_eq!(s2.teams[1].marks.neg_stacks(NegativeMark::Thorns), 1);
+
+    // Re-add Starfall(5) and hit with non-幻 音波弹 -> Starfall detonates!
+    s2.teams[1].marks.add_negative(NegativeMark::Starfall, 5);
+    let r2 = step(
+        &mut s2,
+        Action::UseSkill(0), // 音波弹 (普通系 -> detonates Starfall)
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(
+        r2.events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Damage { source, .. } if source.contains("星陨引爆"))),
+        "expected Starfall detonation: {:?}",
+        r2.events
+    );
+    assert_eq!(s2.teams[1].marks.neg_stacks(NegativeMark::Starfall), 0);
+    // Burn decayed from 2 -> 1 in Phase 6
+    assert_eq!(s2.teams[1].active_pet().debuffs.burn, 1);
+    // P1 started with 5 energy, spent 1 on 音波弹, gained +1 from 光合印记 = 5
+    assert_eq!(s2.teams[0].active_pet().energy, 5);
+}
+
+#[test]
+fn test_wish_impact_and_gather_energy() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig {
+        deterministic_roll: true,
+        ..Default::default()
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(5);
+
+    let t1 = vec![slot("鸭吉吉", &["音波弹"])];
+    let t2 = vec![slot("贝古斯", &["固守反击"])];
+    let mut state = BattleState::new(&db, &t1, &t2).unwrap();
+    state.teams[0].active_pet_mut().energy = 4;
+
+    // P1 uses WishImpact, P2 uses GatherEnergy (Status -> countered 1.5x!)
+    let res = step(
+        &mut state,
+        Action::WishImpact,
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        TurnEvent::WishImpact {
+            countered: true,
+            ..
+        }
+    )));
+    // P2 gained +5 energy (10 capped)
+    assert_eq!(state.teams[1].active_pet().energy, 10);
+    // WishImpact used 1 charge & put on cooldown
+    assert_eq!(state.teams[0].wish_uses_left, 1);
+    assert!(state.teams[0].wish_cd > 0);
+    assert!(!state.legal_actions(Side::P1, &db)[11]);
+}
+
+#[test]
+fn test_forced_switch_and_double_ko_determinism() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig::default();
+
+    let run_once = |seed: u64| -> (Option<Side>, u32, [u8; 2]) {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let t1 = db.default_meta_team_a();
+        let t2 = db.default_meta_team_b();
+        let mut st = BattleState::new(&db, &t1, &t2).unwrap();
+        let mut a1 = HeuristicAgent;
+        let mut a2 = HeuristicAgent;
+        for _ in 0..250 {
+            if matches!(st.phase, TurnPhase::Finished { .. }) {
+                break;
+            }
+            let act1 = a1.select_action(&st, Side::P1, &db, &cfg, &mut rng);
+            let act2 = a2.select_action(&st, Side::P2, &db, &cfg, &mut rng);
+            let _ = step(&mut st, act1, act2, &db, &cfg, &mut rng);
+        }
+        let w = match st.phase {
+            TurnPhase::Finished { winner } => winner,
+            _ => None,
+        };
+        (w, st.turn, st.magic_left)
+    };
+
+    let r1 = run_once(777);
+    let r2 = run_once(777);
+    assert_eq!(r1, r2, "Identical seeds must produce bit-identical results");
+
+    // Also test simultaneous double ForcedSwitch
+    let mut rng = ChaCha8Rng::seed_from_u64(9);
+    let t1 = vec![slot("鸭吉吉", &["音波弹"]), slot("贝古斯", &["固守反击"])];
+    let t2 = vec![slot("星光熠熠", &["雷暴"]), slot("卡瓦重", &["水柱喷射"])];
+    let mut st = BattleState::new(&db, &t1, &t2).unwrap();
+    st.teams[0].active_pet_mut().hp = 1;
+    st.teams[0].active_pet_mut().debuffs.poison = 2;
+    st.teams[1].active_pet_mut().hp = 1;
+    st.teams[1].active_pet_mut().debuffs.poison = 2;
+    step(
+        &mut st,
+        Action::GatherEnergy,
+        Action::GatherEnergy,
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert_eq!(
+        st.phase,
+        TurnPhase::ForcedSwitch {
+            p1_needs: true,
+            p2_needs: true
+        }
+    );
+    step(
+        &mut st,
+        Action::Switch(1),
+        Action::Switch(1),
+        &db,
+        &cfg,
+        &mut rng,
+    );
+    assert_eq!(st.phase, TurnPhase::Simultaneous);
+    assert_eq!(st.teams[0].active, 1);
+    assert_eq!(st.teams[1].active, 1);
+}
+
+#[test]
+fn test_observation_imperfect_info_and_feature_vec() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let t1 = db.default_meta_team_a();
+    let t2 = db.default_meta_team_b();
+    let state = BattleState::new(&db, &t1, &t2).unwrap();
+
+    let obs = state.observe(Side::P1, &db);
+    assert!(obs.opp_revealed_skills.is_empty());
+    assert_eq!(obs.opp_revealed_bench.len(), 1); // Only active lead revealed
+    assert_eq!(obs.opp_alive_count, 6);
+
+    let vec = obs.to_feature_vec();
+    assert_eq!(vec.len(), OBS_DIM);
+    assert!(vec.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn test_arena_search_beats_random_and_heuristic() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig::default();
+    let mut rng = ChaCha8Rng::seed_from_u64(123);
+
+    let mut run_matchup =
+        |p1: &mut dyn Agent, p2: &mut dyn Agent, games: usize, random_teams: bool| -> usize {
+            let mut p1_wins = 0usize;
+            for _ in 0..games {
+                let (t1, t2) = if random_teams {
+                    (
+                        db.random_valid_team(&mut rng, 6),
+                        db.random_valid_team(&mut rng, 6),
+                    )
+                } else {
+                    (db.default_meta_team_a(), db.default_meta_team_a())
+                };
+                let mut st = BattleState::new(&db, &t1, &t2).unwrap();
+                for _ in 0..250 {
+                    if matches!(st.phase, TurnPhase::Finished { .. }) {
+                        break;
+                    }
+                    let a1 = p1.select_action(&st, Side::P1, &db, &cfg, &mut rng);
+                    let a2 = p2.select_action(&st, Side::P2, &db, &cfg, &mut rng);
+                    let res = step(&mut st, a1, a2, &db, &cfg, &mut rng);
+                    if res.done {
+                        break;
+                    }
+                }
+                if matches!(
+                    st.phase,
+                    TurnPhase::Finished {
+                        winner: Some(Side::P1)
+                    }
+                ) {
+                    p1_wins += 1;
+                }
+            }
+            p1_wins
+        };
+
+    let mut heur = HeuristicAgent;
+    let mut rand_a = RandomAgent;
+    let heur_vs_rand = run_matchup(&mut heur, &mut rand_a, 30, true);
+    assert!(
+        heur_vs_rand >= 24,
+        "HeuristicAgent should beat RandomAgent >=80% (got {heur_vs_rand}/30)"
+    );
+
+    let mut search = SearchAgent::default();
+    let search_vs_rand = run_matchup(&mut search, &mut rand_a, 30, true);
+    assert!(
+        search_vs_rand >= 27,
+        "SearchAgent should beat RandomAgent >=90% (got {search_vs_rand}/30)"
+    );
+
+    let search_vs_heur_mirror = run_matchup(&mut search, &mut heur, 20, false);
+    assert!(
+        search_vs_heur_mirror >= 12,
+        "SearchAgent should beat HeuristicAgent >=60% on mirror meta (got {search_vs_heur_mirror}/20)"
+    );
+
+    let search_vs_heur_rand = run_matchup(&mut search, &mut heur, 40, true);
+    assert!(
+        search_vs_heur_rand >= 23,
+        "SearchAgent should beat HeuristicAgent >55% on random teams (got {search_vs_heur_rand}/40)"
+    );
+}

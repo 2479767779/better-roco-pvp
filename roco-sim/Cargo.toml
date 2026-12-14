@@ -1,0 +1,22 @@
+[package]
+name = "roco-sim"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust 6v6 PVP battle simulator and self-play arena for Roco Kingdom: World"
+license = "MIT"
+
+[lib]
+name = "roco_sim"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arena"
+path = "src/bin/arena.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+regex = "1"
+rand = "0.8"
+rand_chacha = "0.3"

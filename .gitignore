@@ -2,6 +2,7 @@
 node_modules/
 dist/
 src-tauri/target/
+roco-sim/target/
 __pycache__/
 *.py[cod]
 *$py.class
