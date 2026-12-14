@@ -173,7 +173,7 @@ pub fn spawn_live_loop(app: AppHandle, engine: Arc<AppEngine>, interval_ms: u64)
     let running = engine.live_running.clone();
     tauri::async_runtime::spawn(async move {
         let mut gate = FrameStabilityGate::new(1.8);
-        let tick = Duration::from_millis(interval_ms.max(200));
+        let tick = Duration::from_millis(interval_ms.max(120));
         let mut last_rect: Option<CaptureRect> = None;
         let mut last_found: Option<bool> = None;
 

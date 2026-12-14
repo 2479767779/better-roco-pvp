@@ -913,3 +913,72 @@ fn test_v07_speed_compare_and_faint_handling() {
         assert_eq!(st2.enemy_fainted_count, 2, "shot2 enemy_fainted_count");
     }
 }
+
+#[test]
+fn test_v08_roi_cache_and_hud_stability_gate() {
+    use crate::vision::stability::FrameStabilityGate;
+    use std::time::Instant;
+
+    let root = resolve_project_root();
+    let data_dir = root.join("data");
+    let kb = KnowledgeBase::load_from_dir(&data_dir).unwrap();
+    let parser = BattleScreenParser::load(
+        &root.join("config").join("rois_16_9.json"),
+        &data_dir.join("models"),
+    )
+    .unwrap();
+
+    let duck_img = load_image_rgb(&root.join("samples").join("pvp_sample_duck.jpg")).unwrap();
+
+    // 1. Zero-copy stability gate catches tiny local HUD edits (<1% screen) while skipping identical frames
+    let mut gate = FrameStabilityGate::new(1.8);
+    assert!(gate.should_process(&duck_img), "first frame must pass");
+    assert!(!gate.should_process(&duck_img), "identical frame must be skipped");
+
+    let mut hud_edited = duck_img.clone();
+    let w = hud_edited.width();
+    let h = hud_edited.height();
+    // Flip a small patch inside the top-right enemy HUD (x=0.86..0.95, y=0.05..0.10)
+    for y in ((h as f32 * 0.05) as u32)..((h as f32 * 0.10) as u32) {
+        for x in ((w as f32 * 0.86) as u32)..((w as f32 * 0.95) as u32) {
+            hud_edited.put_pixel(x, y, image::Rgb([255, 40, 40]));
+        }
+    }
+    assert!(
+        gate.should_process(&hud_edited),
+        "small local HUD change must trigger stability gate"
+    );
+
+    // 2. Per-ROI dirty cache speeds up repeated frame parsing with identical output
+    parser.clear_cache();
+    let t0 = Instant::now();
+    let st_cold = parser.parse(&duck_img, &kb);
+    let cold_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = Instant::now();
+    let st_warm = parser.parse(&duck_img, &kb);
+    let warm_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    println!(
+        "v0.8 parser timing on {}x{}: cold={:.2} ms, warm_cache={:.2} ms",
+        duck_img.width(),
+        duck_img.height(),
+        cold_ms,
+        warm_ms
+    );
+
+    assert_eq!(st_cold.scene, st_warm.scene);
+    assert_eq!(st_cold.self_unit.name, st_warm.self_unit.name);
+    assert_eq!(st_cold.self_unit.hp_current, st_warm.self_unit.hp_current);
+    assert_eq!(st_cold.enemy_unit.name, st_warm.enemy_unit.name);
+    assert_eq!(st_cold.self_skills.len(), st_warm.self_skills.len());
+    for (a, b) in st_cold.self_skills.iter().zip(st_warm.self_skills.iter()) {
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.cost, b.cost);
+        assert_eq!(a.live_power, b.live_power);
+    }
+    assert!(
+        warm_ms < cold_ms,
+        "expected warm cache ({warm_ms:.2} ms) to be faster than cold pass ({cold_ms:.2} ms)"
+    );
+}

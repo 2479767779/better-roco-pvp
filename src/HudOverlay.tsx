@@ -41,7 +41,7 @@ export function HudOverlay() {
   const enemyAlive = Math.max(0, 6 - (payload?.state.enemy_fainted_count ?? 0));
   const speedPopupLocked = Boolean(payload?.state.speed_compare);
 
-  let topTitle = "🟢 Better Roco PVP v0.7 · 透明识别框运行中";
+  let topTitle = "🟢 Better Roco PVP v0.8 · 透明识别框运行中";
   let topDetail = status.window_found
     ? `已锁定 [${status.window_title}] (${status.width}x${status.height}) · 等待进入选首发或战斗画面`
     : "正在寻找游戏窗口（可切回游戏界面，进入战斗后自动展开战术建议）";

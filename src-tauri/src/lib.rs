@@ -272,7 +272,7 @@ fn start_live_capture(
             *g = obs;
         }
     }
-    spawn_live_loop(app, engine.0.clone(), interval_ms.unwrap_or(450));
+    spawn_live_loop(app, engine.0.clone(), interval_ms.unwrap_or(180));
     Ok(true)
 }
 
@@ -307,7 +307,7 @@ fn start_assistant(
     if let Some(last) = engine.0.last_payload.lock().ok().and_then(|g| g.clone()) {
         let _ = app.emit("battle-update", &last);
     }
-    spawn_live_loop(app, engine.0.clone(), interval_ms.unwrap_or(450));
+    spawn_live_loop(app, engine.0.clone(), interval_ms.unwrap_or(180));
     Ok(status)
 }
 

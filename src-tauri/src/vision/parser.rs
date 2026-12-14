@@ -12,12 +12,95 @@ use chrono::Local;
 use image::{imageops, RgbImage};
 use regex::Regex;
 use serde_json::json;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 
 pub struct BattleScreenParser {
     pub rois: RoiConfig,
     ocr: PpOcrEngine,
+    roi_cache: Mutex<HashMap<String, ([u8; 128], String)>>,
+}
+
+fn compute_roi_thumb(crop: &RgbImage) -> [u8; 128] {
+    let mut out = [0u8; 128];
+    let w = crop.width().max(1);
+    let h = crop.height().max(1);
+    for gy in 0..8u32 {
+        let y = (((gy as f32 + 0.5) * h as f32) / 8.0)
+            .floor()
+            .clamp(0.0, (h - 1) as f32) as u32;
+        for gx in 0..16u32 {
+            let x = (((gx as f32 + 0.5) * w as f32) / 16.0)
+                .floor()
+                .clamp(0.0, (w - 1) as f32) as u32;
+            let p = crop.get_pixel(x, y).0;
+            let luma = ((299u32 * p[0] as u32 + 587u32 * p[1] as u32 + 114u32 * p[2] as u32)
+                / 1000) as u8;
+            out[(gy * 16 + gx) as usize] = luma;
+        }
+    }
+    out
+}
+
+fn roi_thumbs_match(a: &[u8; 128], b: &[u8; 128]) -> bool {
+    let mut sum = 0u32;
+    let mut changed_cells = 0u32;
+    for i in 0..128 {
+        let diff = (a[i] as i32 - b[i] as i32).unsigned_abs();
+        sum += diff;
+        if diff >= 18 {
+            changed_cells += 1;
+        }
+    }
+    let mad = sum as f32 / 128.0;
+    mad < 2.0 && changed_cells <= 2
+}
+
+/// Fast pixel-color pre-check for the blue/orange split on the LeadSelection screen.
+fn is_likely_lead_screen(img: &RgbImage) -> bool {
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    if w < 160 || h < 90 {
+        return false;
+    }
+
+    let y1 = (h as f32 * 0.15).round() as usize;
+    let y2 = (h as f32 * 0.35).round() as usize;
+
+    let mut l_total = 0usize;
+    let mut l_blue = 0usize;
+    let lx1 = (w as f32 * 0.25).round() as usize;
+    let lx2 = (w as f32 * 0.42).round() as usize;
+    for y in (y1..y2).step_by(4) {
+        for x in (lx1..lx2).step_by(4) {
+            let p = img.get_pixel(x as u32, y as u32).0;
+            l_total += 1;
+            if p[2] as i32 - p[0] as i32 > 35 {
+                l_blue += 1;
+            }
+        }
+    }
+
+    let mut r_total = 0usize;
+    let mut r_orange = 0usize;
+    let rx1 = (w as f32 * 0.58).round() as usize;
+    let rx2 = (w as f32 * 0.75).round() as usize;
+    for y in (y1..y2).step_by(4) {
+        for x in (rx1..rx2).step_by(4) {
+            let p = img.get_pixel(x as u32, y as u32).0;
+            r_total += 1;
+            if (p[0] as i32 - p[2] as i32) > 60 && (p[1] as i32 - p[2] as i32) > 15 {
+                r_orange += 1;
+            }
+        }
+    }
+
+    l_total > 0
+        && r_total > 0
+        && (l_blue as f32 / l_total as f32) > 0.18
+        && (r_orange as f32 / r_total as f32) > 0.18
 }
 
 fn strip_prefix_adjective(raw: &str) -> &str {
@@ -314,7 +397,17 @@ impl BattleScreenParser {
         let rois: RoiConfig = serde_json::from_str(&roi_str)
             .map_err(|e| format!("Invalid ROI JSON: {e}"))?;
         let ocr = PpOcrEngine::load(models_dir)?;
-        Ok(Self { rois, ocr })
+        Ok(Self {
+            rois,
+            ocr,
+            roi_cache: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn clear_cache(&self) {
+        if let Ok(mut guard) = self.roi_cache.lock() {
+            guard.clear();
+        }
     }
 
     fn read_roi(
@@ -328,6 +421,44 @@ impl BattleScreenParser {
         let crop = crop_norm(img, cfg.box_coords);
         self.ocr
             .recognize(&crop, cfg.angle, dark_bg, numeric, use_threshold)
+    }
+
+    fn read_roi_checked_cached<F>(
+        &self,
+        cache_key: &str,
+        img: &RgbImage,
+        cfg: &RoiBoxJson,
+        dark_bg: bool,
+        numeric: bool,
+        use_threshold: bool,
+        direct_first: bool,
+        validator: F,
+    ) -> String
+    where
+        F: Fn(&str) -> bool,
+    {
+        let crop = crop_norm(img, cfg.box_coords);
+        let thumb = compute_roi_thumb(&crop);
+        if let Ok(guard) = self.roi_cache.lock() {
+            if let Some((prev_thumb, prev_txt)) = guard.get(cache_key) {
+                if roi_thumbs_match(prev_thumb, &thumb) {
+                    return prev_txt.clone();
+                }
+            }
+        }
+        let text = self.ocr.recognize_checked(
+            &crop,
+            cfg.angle,
+            dark_bg,
+            numeric,
+            use_threshold,
+            direct_first,
+            validator,
+        );
+        if let Ok(mut guard) = self.roi_cache.lock() {
+            guard.insert(cache_key.to_string(), (thumb, text.clone()));
+        }
+        text
     }
 
     pub fn parse_lead_team_slots(&self, img: &RgbImage, kb: &KnowledgeBase) -> Vec<AutoTeamSlot> {
@@ -413,7 +544,15 @@ impl BattleScreenParser {
                 (x1 as f32 + cw * 0.65).round() as i32,
                 y2 as i32,
             );
-            let title_txt = self.ocr.recognize(&title_crop, 0.0, false, false, false);
+            let title_txt = self.ocr.recognize_checked(
+                &title_crop,
+                0.0,
+                false,
+                false,
+                false,
+                true,
+                |s| s.contains("速度") || s.contains("对比"),
+            );
             if title_txt.contains("速度") || title_txt.contains("对比") {
                 let self_crop = crop_px(
                     img,
@@ -422,7 +561,15 @@ impl BattleScreenParser {
                     (x1 as f32 + cw * 0.76).round() as i32,
                     (y2 as f32 + cw * 0.23).round() as i32,
                 );
-                let raw_self = self.ocr.recognize(&self_crop, 0.0, true, true, true);
+                let raw_self = self.ocr.recognize_checked(
+                    &self_crop,
+                    0.0,
+                    true,
+                    true,
+                    true,
+                    true,
+                    |s| parse_speed_single(s).is_some(),
+                );
                 let self_speed = parse_speed_single(&raw_self);
                 let self_speed_trend = detect_speed_arrow(&self_crop);
 
@@ -433,7 +580,15 @@ impl BattleScreenParser {
                     (x1 as f32 + cw * 0.82).round() as i32,
                     (y2 as f32 + cw * 0.50).round() as i32,
                 );
-                let raw_enemy = self.ocr.recognize(&enemy_crop, 0.0, true, true, true);
+                let raw_enemy = self.ocr.recognize_checked(
+                    &enemy_crop,
+                    0.0,
+                    true,
+                    true,
+                    true,
+                    true,
+                    |s| parse_speed_range(s).is_some(),
+                );
                 let enemy_speed_range = parse_speed_range(&raw_enemy);
 
                 if self_speed.is_some() || enemy_speed_range.is_some() {
@@ -457,44 +612,114 @@ impl BattleScreenParser {
     pub fn parse(&self, img: &RgbImage, kb: &KnowledgeBase) -> BattleState {
         let ts = Local::now().format("%H:%M:%S").to_string();
 
-        // 1. Check LeadSelection marker first (fast check before full HUD OCR)
-        let lead_marker = self.read_roi(img, &self.rois.scene_lead_marker, true, false, false);
-        let lead_confirm = self.read_roi(img, &self.rois.scene_lead_confirm, false, false, false);
-        if lead_marker.contains("倒计时")
-            || lead_marker.contains("计时")
-            || lead_confirm.contains("确认")
-            || lead_confirm.contains("首发")
-        {
-            let auto_team_slots = self.parse_lead_team_slots(img, kb);
-            let auto_team_pets = auto_team_slots
-                .iter()
-                .map(|s| s.pet_name.clone())
-                .collect();
-            return BattleState {
-                scene: BattleScene::LeadSelection,
-                auto_team_pets,
-                auto_team_slots,
-                frame_size: (img.width(), img.height()),
-                timestamp: ts,
-                raw_ocr: json!({
-                    "scene_lead_marker": lead_marker,
-                    "scene_lead_confirm": lead_confirm,
-                }),
-                ..Default::default()
-            };
+        // 1. Check LeadSelection only when blue/orange split pre-check triggers
+        if is_likely_lead_screen(img) {
+            let lead_marker = self.read_roi_checked_cached(
+                "scene_lead_marker",
+                img,
+                &self.rois.scene_lead_marker,
+                true,
+                false,
+                false,
+                true,
+                |s| s.contains("倒计时") || s.contains("计时"),
+            );
+            let lead_confirm = self.read_roi_checked_cached(
+                "scene_lead_confirm",
+                img,
+                &self.rois.scene_lead_confirm,
+                false,
+                false,
+                false,
+                true,
+                |s| s.contains("确认") || s.contains("首发"),
+            );
+            if lead_marker.contains("倒计时")
+                || lead_marker.contains("计时")
+                || lead_confirm.contains("确认")
+                || lead_confirm.contains("首发")
+            {
+                let auto_team_slots = self.parse_lead_team_slots(img, kb);
+                let auto_team_pets = auto_team_slots
+                    .iter()
+                    .map(|s| s.pet_name.clone())
+                    .collect();
+                return BattleState {
+                    scene: BattleScene::LeadSelection,
+                    auto_team_pets,
+                    auto_team_slots,
+                    frame_size: (img.width(), img.height()),
+                    timestamp: ts,
+                    raw_ocr: json!({
+                        "scene_lead_marker": lead_marker,
+                        "scene_lead_confirm": lead_confirm,
+                    }),
+                    ..Default::default()
+                };
+            }
         }
 
-        // 2. Read top-left & top-right battle HUDs
-        let raw_self_name = self.read_roi(img, &self.rois.self_name, false, false, true);
-        let raw_self_lvl = self.read_roi(img, &self.rois.self_level, true, true, true);
-        let raw_self_hp = self.read_roi(img, &self.rois.self_hp, true, true, true);
-        let raw_self_en_hud = self.read_roi(img, &self.rois.self_energy_hud, true, true, true);
-        let raw_self_en_bot = self.read_roi(img, &self.rois.self_energy_bottom, true, true, true);
+        // 2. Read top-left & top-right battle HUDs with per-ROI dirty cache + direct_first fast path
+        let raw_self_name = self.read_roi_checked_cached(
+            "self_name",
+            img,
+            &self.rois.self_name,
+            false,
+            false,
+            true,
+            true,
+            |s| kb.match_pet(s).is_some(),
+        );
+        let raw_self_lvl = self.read_roi_checked_cached(
+            "self_level",
+            img,
+            &self.rois.self_level,
+            true,
+            true,
+            true,
+            true,
+            |s| s.chars().any(|c| c.is_ascii_digit()),
+        );
+        let raw_self_hp = self.read_roi_checked_cached(
+            "self_hp",
+            img,
+            &self.rois.self_hp,
+            true,
+            true,
+            true,
+            true,
+            |s| parse_hp_pair(s).1.is_some(),
+        );
+        let raw_self_en_hud = self.read_roi_checked_cached(
+            "self_energy_hud",
+            img,
+            &self.rois.self_energy_hud,
+            true,
+            true,
+            true,
+            true,
+            |s| parse_energy(s).is_some(),
+        );
 
         let (hp_cur, hp_max) = parse_hp_pair(&raw_self_hp);
-        let (en_bot, en_max) = parse_energy_pair(&raw_self_en_bot);
         let en_hud = parse_energy(&raw_self_en_hud);
-        let energy = en_bot.or(en_hud);
+        let mut raw_self_en_bot = String::new();
+        let (energy, energy_max) = if en_hud.is_some() {
+            (en_hud, Some(10))
+        } else {
+            raw_self_en_bot = self.read_roi_checked_cached(
+                "self_energy_bottom",
+                img,
+                &self.rois.self_energy_bottom,
+                true,
+                true,
+                true,
+                true,
+                |s| parse_energy(s).is_some(),
+            );
+            let (en_bot, en_max) = parse_energy_pair(&raw_self_en_bot);
+            (en_bot, Some(en_max.unwrap_or(10)))
+        };
 
         let self_hp_pct = match (hp_cur, hp_max) {
             (Some(c), Some(m)) if m > 0 => Some(((c as f64 / m as f64) * 1000.0).round() / 10.0),
@@ -510,13 +735,49 @@ impl BattleScreenParser {
             hp_max,
             hp_percent: self_hp_pct,
             energy,
-            energy_max: Some(en_max.unwrap_or(10)),
+            energy_max,
         };
 
-        let raw_enemy_name = self.read_roi(img, &self.rois.enemy_name, false, false, true);
-        let raw_enemy_lvl = self.read_roi(img, &self.rois.enemy_level, true, true, true);
-        let raw_enemy_hp = self.read_roi(img, &self.rois.enemy_hp_pct, true, true, true);
-        let raw_enemy_en = self.read_roi(img, &self.rois.enemy_energy_hud, true, true, true);
+        let raw_enemy_name = self.read_roi_checked_cached(
+            "enemy_name",
+            img,
+            &self.rois.enemy_name,
+            false,
+            false,
+            true,
+            true,
+            |s| kb.match_pet(s).is_some(),
+        );
+        let raw_enemy_lvl = self.read_roi_checked_cached(
+            "enemy_level",
+            img,
+            &self.rois.enemy_level,
+            true,
+            true,
+            true,
+            true,
+            |s| s.chars().any(|c| c.is_ascii_digit()),
+        );
+        let raw_enemy_hp = self.read_roi_checked_cached(
+            "enemy_hp_pct",
+            img,
+            &self.rois.enemy_hp_pct,
+            true,
+            true,
+            true,
+            true,
+            |s| parse_hp_percent(s).is_some(),
+        );
+        let raw_enemy_en = self.read_roi_checked_cached(
+            "enemy_energy_hud",
+            img,
+            &self.rois.enemy_energy_hud,
+            true,
+            true,
+            true,
+            true,
+            |s| parse_energy(s).is_some(),
+        );
         let enemy_hp_pct = parse_hp_percent(&raw_enemy_hp);
         let enemy_matched = kb.match_pet(&raw_enemy_name);
 
@@ -547,6 +808,51 @@ impl BattleScreenParser {
         }
 
         if !in_battle {
+            // Fallback LeadSelection check in case palette changes from blue/orange split
+            let lead_marker = self.read_roi_checked_cached(
+                "scene_lead_marker",
+                img,
+                &self.rois.scene_lead_marker,
+                true,
+                false,
+                false,
+                true,
+                |s| s.contains("倒计时") || s.contains("计时"),
+            );
+            let lead_confirm = self.read_roi_checked_cached(
+                "scene_lead_confirm",
+                img,
+                &self.rois.scene_lead_confirm,
+                false,
+                false,
+                false,
+                true,
+                |s| s.contains("确认") || s.contains("首发"),
+            );
+            if lead_marker.contains("倒计时")
+                || lead_marker.contains("计时")
+                || lead_confirm.contains("确认")
+                || lead_confirm.contains("首发")
+            {
+                let auto_team_slots = self.parse_lead_team_slots(img, kb);
+                let auto_team_pets = auto_team_slots
+                    .iter()
+                    .map(|s| s.pet_name.clone())
+                    .collect();
+                return BattleState {
+                    scene: BattleScene::LeadSelection,
+                    auto_team_pets,
+                    auto_team_slots,
+                    frame_size: (img.width(), img.height()),
+                    timestamp: ts,
+                    raw_ocr: json!({
+                        "scene_lead_marker": lead_marker,
+                        "scene_lead_confirm": lead_confirm,
+                    }),
+                    ..Default::default()
+                };
+            }
+
             return BattleState {
                 scene: BattleScene::Overworld,
                 frame_size: (img.width(), img.height()),
@@ -575,7 +881,6 @@ impl BattleScreenParser {
             self.rois.btn_skill.box_coords,
         );
 
-        let banner_events = self.parse_action_banners(img, kb, &ts);
         let mut gather_text = String::new();
         let mut self_skills = Vec::new();
         let mut raw_skills_json = Vec::new();
@@ -589,19 +894,76 @@ impl BattleScreenParser {
         } else if detail_popup_open {
             BattleScene::BattleAnimation
         } else {
-            gather_text = self.read_roi(img, &self.rois.scene_gather_label, true, false, true);
+            gather_text = self.read_roi_checked_cached(
+                "scene_gather_label",
+                img,
+                &self.rois.scene_gather_label,
+                true,
+                false,
+                true,
+                true,
+                |s| s.contains("聚能"),
+            );
             let mut matched_skill_count = 0usize;
             for sk_cfg in &self.rois.skills {
-                let raw_name = self.read_roi(img, &sk_cfg.name, false, false, true);
-                let raw_cost = self.read_roi(img, &sk_cfg.cost, true, true, true);
-                let raw_pwr = self.read_roi(img, &sk_cfg.power, true, true, false);
-
+                let name_direct = sk_cfg.name.angle.abs() < 0.1;
+                let cost_direct = sk_cfg.cost.angle.abs() < 0.1;
+                let pwr_direct = sk_cfg.power.angle.abs() < 0.1;
+                let name_key = format!("sk{}_name", sk_cfg.slot);
+                let raw_name = self.read_roi_checked_cached(
+                    &name_key,
+                    img,
+                    &sk_cfg.name,
+                    false,
+                    false,
+                    true,
+                    name_direct,
+                    |s| kb.match_skill(s).is_some(),
+                );
                 let canonical = kb.match_skill(&raw_name);
                 if canonical.is_some() {
                     matched_skill_count += 1;
                 }
+
+                let cost_key = format!("sk{}_cost", sk_cfg.slot);
+                let raw_cost = self.read_roi_checked_cached(
+                    &cost_key,
+                    img,
+                    &sk_cfg.cost,
+                    true,
+                    true,
+                    true,
+                    cost_direct,
+                    |s| parse_energy(s).is_some(),
+                );
                 let mut cost = parse_energy(&raw_cost);
-                let mut live_power = parse_power(&raw_pwr);
+
+                let skip_power_ocr = canonical
+                    .as_deref()
+                    .and_then(|c| kb.get_skill(c))
+                    .is_some_and(|sk_obj| {
+                        matches!(sk_obj.category.as_str(), "防御" | "状态")
+                            && sk_obj.power.is_none()
+                    });
+
+                let (raw_pwr, mut live_power) = if skip_power_ocr {
+                    (String::from("--"), None)
+                } else {
+                    let pwr_key = format!("sk{}_power", sk_cfg.slot);
+                    let raw = self.read_roi_checked_cached(
+                        &pwr_key,
+                        img,
+                        &sk_cfg.power,
+                        true,
+                        true,
+                        false,
+                        pwr_direct,
+                        |s| parse_power(s).is_some() || s.contains("--"),
+                    );
+                    let pwr = parse_power(&raw);
+                    (raw, pwr)
+                };
+
                 if let Some(canon) = &canonical {
                     if let Some(sk_obj) = kb.get_skill(canon) {
                         if cost.is_none() {
@@ -636,6 +998,13 @@ impl BattleScreenParser {
             } else {
                 BattleScene::BattleAnimation
             }
+        };
+
+        // Only run the wide action-banner OCRs during actual BattleAnimation frames
+        let banner_events = if scene == BattleScene::BattleAnimation && !detail_popup_open {
+            self.parse_action_banners(img, kb, &ts)
+        } else {
+            Vec::new()
         };
 
         BattleState {

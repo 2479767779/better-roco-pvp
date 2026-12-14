@@ -294,11 +294,11 @@ fn capture_rect_bitblt(rect: CaptureRect) -> Result<RgbImage, String> {
             return Err("BitBlt / GetDIBits capture failed".to_string());
         }
 
-        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-        for chunk in bgra.chunks_exact(4) {
-            rgb.push(chunk[2]); // R
-            rgb.push(chunk[1]); // G
-            rgb.push(chunk[0]); // B
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        for (dst, src) in rgb.chunks_exact_mut(3).zip(bgra.chunks_exact(4)) {
+            dst[0] = src[2]; // R
+            dst[1] = src[1]; // G
+            dst[2] = src[0]; // B
         }
         RgbImage::from_raw(w as u32, h as u32, rgb)
             .ok_or_else(|| "Failed to build RgbImage from capture".to_string())

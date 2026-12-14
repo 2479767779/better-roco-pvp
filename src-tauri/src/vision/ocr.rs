@@ -52,7 +52,7 @@ impl PpOcrEngine {
         let rec_path = models_dir.join("ch_PP-OCRv4_rec_infer.onnx");
         let rec_session = Session::builder(env)
             .map_err(|e| format!("Session builder error: {e}"))?
-            .with_intra_threads(2)
+            .with_intra_threads(4)
             .map_err(|e| format!("Thread config error: {e}"))?
             .commit_from_file(&rec_path)
             .map_err(|e| format!("Failed to load {}: {e}", rec_path.display()))?;
@@ -61,7 +61,7 @@ impl PpOcrEngine {
         let det_session = if det_path.exists() {
             Session::builder(env)
                 .ok()
-                .and_then(|b| b.with_intra_threads(2).ok())
+                .and_then(|b| b.with_intra_threads(4).ok())
                 .and_then(|mut b| b.commit_from_file(&det_path).ok())
                 .map(Mutex::new)
         } else {
@@ -83,57 +83,131 @@ impl PpOcrEngine {
         numeric: bool,
         use_threshold: bool,
     ) -> String {
+        self.recognize_checked(crop, angle, dark_bg, numeric, use_threshold, false, |_| true)
+    }
+
+    pub fn recognize_checked<F>(
+        &self,
+        crop: &RgbImage,
+        angle: f32,
+        dark_bg: bool,
+        numeric: bool,
+        use_threshold: bool,
+        direct_first: bool,
+        validator: F,
+    ) -> String
+    where
+        F: Fn(&str) -> bool,
+    {
         if crop.width() == 0 || crop.height() == 0 {
             return String::new();
         }
 
         let work = rotate_rgb(crop, angle);
-        let up_raw = image::imageops::resize(
-            &work,
-            (work.width() * 4).max(16),
-            (work.height() * 4).max(16),
-            FilterType::CatmullRom,
-        );
-        let up_pad = pad_replicate(&up_raw, 18);
-
-        let mut candidates = Vec::new();
-        // 1. Tight det crop on upscaled padded image (if det model available)
-        if let Some(det_crop) = self.detect_tight_crop(&up_pad) {
-            candidates.push(det_crop);
+        let raw_w = work.width().max(1) as f32;
+        let raw_h = work.height().max(1) as f32;
+        let rotated = angle.abs() >= 0.1;
+        let target_h_goal = if rotated { 128.0 } else { 64.0 };
+        let max_scale = if rotated { 4.0 } else { 3.5 };
+        let min_scale = if rotated { 1.5 } else { 1.0 };
+        let mut scale = (target_h_goal / raw_h).clamp(min_scale, max_scale);
+        if raw_w * scale > 640.0 {
+            scale = (640.0 / raw_w).max(1.0);
         }
-        // 2. Direct rec on upscaled raw crop
-        candidates.push(up_raw.clone());
-
-        // 3. White-text thresholded variants for dark/green HUD badges
-        if dark_bg && use_threshold {
-            let thr = threshold_white_text(&up_raw, 165);
-            let thr_pad = pad_constant(&thr, 18, Rgb([255, 255, 255]));
-            if let Some(det_thr) = self.detect_tight_crop(&thr_pad) {
-                candidates.push(det_thr);
-            }
-            candidates.push(thr);
+        if raw_h * scale > 180.0 {
+            scale = (180.0 / raw_h).max(1.0);
         }
+        let target_w = ((raw_w * scale).round() as u32).clamp(16, 640);
+        let target_h = ((raw_h * scale).round() as u32).clamp(16, 180);
+        let up_raw = if target_w == work.width() && target_h == work.height() {
+            work
+        } else {
+            let filter = if rotated {
+                FilterType::CatmullRom
+            } else {
+                FilterType::Triangle
+            };
+            image::imageops::resize(&work, target_w, target_h, filter)
+        };
 
         let mut first_non_empty = String::new();
-        for cand in candidates {
-            if let Ok(txt) = self.run_rec(&cand) {
-                let trimmed = txt.trim().to_string();
-                if !trimmed.is_empty() && first_non_empty.is_empty() {
-                    first_non_empty = trimmed.clone();
+        let mut first_accepted = String::new();
+        let mut try_candidate = |cand: &RgbImage| -> Option<String> {
+            let Ok(txt) = self.run_rec(cand) else {
+                return None;
+            };
+            let trimmed = txt.trim().to_string();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if first_non_empty.is_empty() {
+                first_non_empty = trimmed.clone();
+            }
+            let numeric_ok = if numeric {
+                trimmed.chars().any(|c| c.is_ascii_digit()) || trimmed.contains("--")
+            } else {
+                true
+            };
+            if numeric_ok {
+                if first_accepted.is_empty() {
+                    first_accepted = trimmed.clone();
                 }
-                let accepted = if trimmed.is_empty() {
-                    false
-                } else if numeric {
-                    trimmed.chars().any(|c| c.is_ascii_digit()) || trimmed.contains("--")
-                } else {
-                    true
-                };
-                if accepted {
-                    return trimmed;
+                if validator(&trimmed) {
+                    return Some(trimmed);
+                }
+            }
+            None
+        };
+
+        let thr_img = if dark_bg && use_threshold {
+            Some(threshold_white_text(&up_raw, 165))
+        } else {
+            None
+        };
+
+        if direct_first && angle.abs() < 0.1 {
+            if let Some(hit) = try_candidate(&up_raw) {
+                return hit;
+            }
+            if let Some(thr) = &thr_img {
+                if let Some(hit) = try_candidate(thr) {
+                    return hit;
                 }
             }
         }
-        first_non_empty
+
+        let up_pad = pad_replicate(&up_raw, 18);
+        if let Some(det_crop) = self.detect_tight_crop(&up_pad) {
+            if let Some(hit) = try_candidate(&det_crop) {
+                return hit;
+            }
+        }
+
+        if !(direct_first && angle.abs() < 0.1) {
+            if let Some(hit) = try_candidate(&up_raw) {
+                return hit;
+            }
+        }
+
+        if let Some(thr) = &thr_img {
+            let thr_pad = pad_constant(thr, 18, Rgb([255, 255, 255]));
+            if let Some(det_thr) = self.detect_tight_crop(&thr_pad) {
+                if let Some(hit) = try_candidate(&det_thr) {
+                    return hit;
+                }
+            }
+            if !(direct_first && angle.abs() < 0.1) {
+                if let Some(hit) = try_candidate(thr) {
+                    return hit;
+                }
+            }
+        }
+
+        if !first_accepted.is_empty() {
+            first_accepted
+        } else {
+            first_non_empty
+        }
     }
 
     fn detect_tight_crop(&self, img: &RgbImage) -> Option<RgbImage> {

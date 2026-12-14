@@ -360,7 +360,7 @@ export function App() {
       } else {
         setPreviewUrl("");
         const st = await invoke<HudStatusPayload>("start_assistant", {
-          intervalMs: 450,
+          intervalMs: 180,
           observedSkills: parseObserved(),
         });
         setLiveActive(true);
@@ -541,7 +541,7 @@ export function App() {
         <div>
           <div className="brand">Better Roco PVP</div>
           <div className="brand-sub">
-            v0.7 ·{" "}
+            v0.8 ·{" "}
             {knowledge
               ? `${knowledge.pet_count} 精灵 · ${knowledge.skill_count} 技能`
               : "加载中"}
