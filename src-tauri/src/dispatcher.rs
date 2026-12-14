@@ -2,6 +2,7 @@ use crate::advisor::TacticalAdvisor;
 use crate::knowledge::KnowledgeBase;
 use crate::memory::MatchMemory;
 use crate::models::{AnalysisPayload, UserTeamConfig};
+use crate::sim_bridge::SimRuntime;
 use crate::vision::capture::{capture_screen_rgb, CaptureRect};
 use crate::vision::parser::BattleScreenParser;
 use crate::vision::stability::FrameStabilityGate;
@@ -17,6 +18,7 @@ const GAME_KEYWORDS: [&str; 2] = ["洛克王国", "Roco"];
 pub struct AppEngine {
     pub kb: KnowledgeBase,
     pub parser: BattleScreenParser,
+    pub sim_runtime: Option<SimRuntime>,
     pub project_root: std::path::PathBuf,
     pub observed_skills: Mutex<Vec<String>>,
     pub user_team: Mutex<UserTeamConfig>,
@@ -55,23 +57,33 @@ impl AppEngine {
             .map(|g| g.clone())
             .unwrap_or_else(|_| crate::team::default_user_team());
 
-        let (effective_team, recent_events) = if let Ok(mut mem) = self.match_memory.lock() {
-            mem.update_from_state(&state, &self.kb);
-            state.enemy_observed_skills =
-                mem.observed_skills_for_enemy(&state.enemy_unit.name, &manual_canon);
-            state.enemy_revealed_pets = mem.enemy_revealed_pets.clone();
-            state.enemy_defense_on_cd = mem.enemy_defense_on_cd;
-            if state.auto_team_pets.is_empty() && !mem.auto_detected_team.is_empty() {
-                state.auto_team_pets = mem.auto_detected_team.clone();
-            }
-            (mem.effective_team(&saved_team, &self.kb), mem.recent_events.clone())
-        } else {
-            state.enemy_observed_skills = manual_canon;
-            (saved_team, Vec::new())
-        };
+        let (effective_team, is_random_team_mode, recent_events) =
+            if let Ok(mut mem) = self.match_memory.lock() {
+                mem.update_from_state(&state, &self.kb);
+                state.enemy_observed_skills =
+                    mem.observed_skills_for_enemy(&state.enemy_unit.name, &manual_canon);
+                state.enemy_revealed_pets = mem.enemy_revealed_pets.clone();
+                state.enemy_defense_on_cd = mem.enemy_defense_on_cd;
+                if state.auto_team_pets.is_empty() && !mem.auto_detected_team.is_empty() {
+                    state.auto_team_pets = mem.auto_detected_team.clone();
+                }
+                if state.auto_team_slots.is_empty() && !mem.auto_team_slots.is_empty() {
+                    state.auto_team_slots = mem.auto_team_slots.clone();
+                }
+                let (eff_team, is_rand) = mem.effective_team(&saved_team, &self.kb);
+                (eff_team, is_rand, mem.recent_events.clone())
+            } else {
+                state.enemy_observed_skills = manual_canon;
+                (saved_team, false, Vec::new())
+            };
 
-        let (advice, hud_badges) =
-            TacticalAdvisor::analyze(&self.kb, &state, &self.parser.rois, Some(&effective_team));
+        let (advice, hud_badges) = TacticalAdvisor::analyze(
+            &self.kb,
+            &state,
+            &self.parser.rois,
+            Some(&effective_team),
+            self.sim_runtime.as_ref(),
+        );
         if let Ok(mut mem) = self.match_memory.lock() {
             mem.record_recommendation(&advice.summary);
         }
@@ -81,6 +93,8 @@ impl AppEngine {
             advice,
             hud_badges,
             recent_events,
+            live_team: Some(effective_team),
+            is_random_team_mode,
             source_label,
             latency_ms,
         };

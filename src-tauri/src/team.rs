@@ -13,6 +13,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["音波弹".into(), "热身运动".into(), "羽翼庇护".into(), "快速移动".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
             TeamPetBuild {
                 pet_name: "贝古斯".to_string(),
@@ -21,6 +22,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["固守反击".into(), "当头棒喝".into(), "怨念".into(), "热身运动".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
             TeamPetBuild {
                 pet_name: "星光熠熠".to_string(),
@@ -29,6 +31,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["雷暴".into(), "快速移动".into(), "羽翼庇护".into(), "星陨降临".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
             TeamPetBuild {
                 pet_name: "恶魔狼".to_string(),
@@ -37,6 +40,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["暗影突袭".into(), "冰霜利爪".into(), "快速移动".into(), "当头棒喝".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
             TeamPetBuild {
                 pet_name: "卡瓦重".to_string(),
@@ -45,6 +49,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["速冻印记".into(), "水柱喷射".into(), "固守反击".into(), "冰霜利爪".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
             TeamPetBuild {
                 pet_name: "烈火战神".to_string(),
@@ -53,6 +58,7 @@ pub fn default_user_team() -> UserTeamConfig {
                 skills: vec!["爆裂火球".into(), "炽热冲锋".into(), "热身运动".into(), "固守反击".into()],
                 bloodline: "".into(),
                 is_boss_form: false,
+                hp_max_override: None,
             },
         ],
     }

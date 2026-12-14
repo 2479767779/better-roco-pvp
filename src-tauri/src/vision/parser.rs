@@ -1,6 +1,8 @@
+use crate::damage::infer_hp_iv_from_max_hp;
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
-    BannerEvent, BattleScene, BattleState, RoiBoxJson, RoiConfig, SkillSlotState, UnitState,
+    AutoTeamSlot, BannerEvent, BattleScene, BattleState, RoiBoxJson, RoiConfig, SkillSlotState,
+    UnitState,
 };
 use crate::vision::ocr::{
     crop_norm, parse_energy, parse_energy_pair, parse_hp_pair, parse_hp_percent, parse_level,
@@ -100,23 +102,51 @@ impl BattleScreenParser {
             .recognize(&crop, cfg.angle, dark_bg, numeric, use_threshold)
     }
 
-    pub fn parse_lead_team(&self, img: &RgbImage, kb: &KnowledgeBase) -> Vec<String> {
-        let mut pets = Vec::new();
-        for slot in &self.rois.lead_slots {
-            let mut raw = self.read_roi(img, slot, true, false, true);
+    pub fn parse_lead_team_slots(&self, img: &RgbImage, kb: &KnowledgeBase) -> Vec<AutoTeamSlot> {
+        let mut slots = Vec::new();
+        for (idx, slot_roi) in self.rois.lead_slots.iter().enumerate() {
+            let mut raw = self.read_roi(img, slot_roi, true, false, true);
             if kb.match_pet(&raw).is_none() {
-                let alt = self.read_roi(img, slot, false, false, false);
+                let alt = self.read_roi(img, slot_roi, false, false, false);
                 if kb.match_pet(&alt).is_some() {
                     raw = alt;
                 }
             }
             if let Some(canon) = kb.match_pet(&raw) {
-                if !pets.contains(&canon) {
-                    pets.push(canon);
+                if slots.iter().any(|s: &AutoTeamSlot| s.pet_name == canon) {
+                    continue;
                 }
+                let mut hp_max = None;
+                if let Some(hp_roi) = self.rois.lead_hp_slots.get(idx) {
+                    let mut raw_hp = self.read_roi(img, hp_roi, true, true, true);
+                    let (_, parsed) = parse_hp_pair(&raw_hp);
+                    if parsed.is_some() {
+                        hp_max = parsed;
+                    } else {
+                        raw_hp = self.read_roi(img, hp_roi, false, true, false);
+                        let (_, alt_parsed) = parse_hp_pair(&raw_hp);
+                        hp_max = alt_parsed;
+                    }
+                }
+                let inferred_hp_iv = hp_max.and_then(|hp| {
+                    kb.get_pet(&canon)
+                        .map(|pet| infer_hp_iv_from_max_hp(pet, hp, 60))
+                });
+                slots.push(AutoTeamSlot {
+                    pet_name: canon,
+                    hp_max,
+                    inferred_hp_iv,
+                });
             }
         }
-        pets
+        slots
+    }
+
+    pub fn parse_lead_team(&self, img: &RgbImage, kb: &KnowledgeBase) -> Vec<String> {
+        self.parse_lead_team_slots(img, kb)
+            .into_iter()
+            .map(|s| s.pet_name)
+            .collect()
     }
 
     pub fn parse_action_banners(
@@ -148,10 +178,15 @@ impl BattleScreenParser {
             || lead_confirm.contains("确认")
             || lead_confirm.contains("首发")
         {
-            let auto_team_pets = self.parse_lead_team(img, kb);
+            let auto_team_slots = self.parse_lead_team_slots(img, kb);
+            let auto_team_pets = auto_team_slots
+                .iter()
+                .map(|s| s.pet_name.clone())
+                .collect();
             return BattleState {
                 scene: BattleScene::LeadSelection,
                 auto_team_pets,
+                auto_team_slots,
                 frame_size: (img.width(), img.height()),
                 timestamp: ts,
                 raw_ocr: json!({
@@ -286,6 +321,7 @@ impl BattleScreenParser {
             banner_events,
             enemy_revealed_pets: Vec::new(),
             auto_team_pets: Vec::new(),
+            auto_team_slots: Vec::new(),
             enemy_defense_on_cd: false,
             frame_size: (img.width(), img.height()),
             timestamp: ts,

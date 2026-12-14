@@ -179,6 +179,33 @@ pub fn estimate_speed_range(pet: &PetData, level: i32) -> (i32, i32) {
     (low, high)
 }
 
+/// Returns true if nature string indicates an unknown / random-team build.
+pub fn is_random_nature(nature: &str) -> bool {
+    let key = nature.trim();
+    key.starts_with("未知") || key.starts_with("随机")
+}
+
+/// Infers whether a pet has 10 HP IV from its observed Lv60 5★ max HP.
+pub fn infer_hp_iv_from_max_hp(pet: &PetData, observed_hp_max: i32, level: i32) -> bool {
+    let mut iv0 = HashMap::new();
+    iv0.insert("hp", 0);
+    let hp_iv0 = estimate_stats(pet, level, None, Some(&iv0), None)["hp"];
+
+    let mut iv10 = HashMap::new();
+    iv10.insert("hp", 10);
+    let hp_iv10 = estimate_stats(pet, level, None, Some(&iv10), None)["hp"];
+
+    observed_hp_max >= (hp_iv0 + hp_iv10 + 1) / 2
+}
+
+/// Formula v3 reverse kill-line: minimum Display Power required to OHKO `target_hp`.
+pub fn reverse_kill_display_power(target_hp: i32, atk_stat: i32, def_stat: i32, level: i32) -> i32 {
+    let level_coeff = (level as f64 * 0.45 + 10.0) / 41.0;
+    ((target_hp.max(1) as f64 * def_stat.max(1) as f64)
+        / (atk_stat.max(1) as f64 * level_coeff.max(0.01)))
+    .ceil() as i32
+}
+
 /// Formula v3 stat stage multiplier: `(1 + atk_up + def_down) / (1 + atk_down + def_up)`.
 pub fn stage_multiplier(atk_up: f64, atk_down: f64, def_up: f64, def_down: f64) -> f64 {
     (1.0 + atk_up.max(0.0) + def_down.max(0.0))

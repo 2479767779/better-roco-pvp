@@ -6,10 +6,31 @@ use ort::value::Tensor;
 use regex::Regex;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+static ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+
+fn shared_ort_env(models_dir: &Path) -> Result<&'static Environment, String> {
+    let res = ORT_ENV.get_or_init(|| {
+        let dll_path = models_dir.join("onnxruntime.dll");
+        if dll_path.exists() {
+            ort::init_from(dll_path.to_string_lossy().as_ref())
+                .map_err(|e| format!("ort init_from failed: {e}"))?
+                .build()
+                .map_err(|e| format!("ort env build failed: {e}"))
+        } else {
+            ort::init()
+                .build()
+                .map_err(|e| format!("ort env build failed: {e}"))
+        }
+    });
+    match res {
+        Ok(env) => Ok(env),
+        Err(e) => Err(e.clone()),
+    }
+}
 
 pub struct PpOcrEngine {
-    _env: Environment,
     det_session: Option<Mutex<Session>>,
     rec_session: Mutex<Session>,
     keys: Vec<String>,
@@ -17,17 +38,7 @@ pub struct PpOcrEngine {
 
 impl PpOcrEngine {
     pub fn load(models_dir: &Path) -> Result<Self, String> {
-        let dll_path = models_dir.join("onnxruntime.dll");
-        let env = if dll_path.exists() {
-            ort::init_from(dll_path.to_string_lossy().as_ref())
-                .map_err(|e| format!("ort init_from failed: {e}"))?
-                .build()
-                .map_err(|e| format!("ort env build failed: {e}"))?
-        } else {
-            ort::init()
-                .build()
-                .map_err(|e| format!("ort env build failed: {e}"))?
-        };
+        let env = shared_ort_env(models_dir)?;
 
         let keys_raw = fs::read_to_string(models_dir.join("ppocr_keys.txt"))
             .map_err(|e| format!("Failed to read ppocr_keys.txt: {e}"))?;
@@ -39,7 +50,7 @@ impl PpOcrEngine {
         keys.push(" ".to_string());
 
         let rec_path = models_dir.join("ch_PP-OCRv4_rec_infer.onnx");
-        let rec_session = Session::builder(&env)
+        let rec_session = Session::builder(env)
             .map_err(|e| format!("Session builder error: {e}"))?
             .with_intra_threads(2)
             .map_err(|e| format!("Thread config error: {e}"))?
@@ -48,7 +59,7 @@ impl PpOcrEngine {
 
         let det_path = models_dir.join("ch_PP-OCRv4_det_infer.onnx");
         let det_session = if det_path.exists() {
-            Session::builder(&env)
+            Session::builder(env)
                 .ok()
                 .and_then(|b| b.with_intra_threads(2).ok())
                 .and_then(|mut b| b.commit_from_file(&det_path).ok())
@@ -58,7 +69,6 @@ impl PpOcrEngine {
         };
 
         Ok(Self {
-            _env: env,
             det_session,
             rec_session: Mutex::new(rec_session),
             keys,

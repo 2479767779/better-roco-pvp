@@ -34,6 +34,12 @@ export interface BannerEvent {
   timestamp: string;
 }
 
+export interface AutoTeamSlot {
+  pet_name: string;
+  hp_max: number | null;
+  inferred_hp_iv: boolean | null;
+}
+
 export interface BattleState {
   scene: BattleScene;
   self_unit: UnitState;
@@ -43,6 +49,7 @@ export interface BattleState {
   banner_events: BannerEvent[];
   enemy_revealed_pets: string[];
   auto_team_pets: string[];
+  auto_team_slots?: AutoTeamSlot[];
   enemy_defense_on_cd?: boolean;
   frame_size: [number, number];
   timestamp: string;
@@ -116,6 +123,7 @@ export interface TeamPetBuild {
   skills: string[];
   bloodline: string;
   is_boss_form: boolean;
+  hp_max_override?: number | null;
 }
 
 export interface UserTeamConfig {
@@ -168,6 +176,45 @@ export interface HudBadge {
   accent: "best" | "ko" | "warn" | "neutral" | string;
 }
 
+export interface KillLineInfo {
+  enemy_phys_power_needed: number;
+  enemy_magic_power_needed: number;
+  self_phys_power_needed: number;
+  self_magic_power_needed: number;
+}
+
+export interface EnemyCounterSkill {
+  name: string;
+  category: string;
+  cost: number;
+  effect_summary: string;
+  is_observed: boolean;
+}
+
+export interface WishImpactPreview {
+  bloodline: string;
+  category: string;
+  type_mult: number;
+  base_min_pct: number;
+  base_max_pct: number;
+  counter_min_pct: number;
+  counter_max_pct: number;
+  counter_can_ko: boolean;
+}
+
+export interface SimActionRec {
+  label: string;
+  action_kind: string;
+  visit_pct: number;
+  winrate_pct: number;
+}
+
+export interface SimAdvice {
+  engine_label: string;
+  winrate_pct: number;
+  top_actions: SimActionRec[];
+}
+
 export interface BattleAdvice {
   self_name: string;
   self_types: string[];
@@ -182,6 +229,10 @@ export interface BattleAdvice {
   skill_evaluations: SkillEvaluation[];
   switch_recommendations: SwitchCandidate[];
   tactical_notes?: string[];
+  kill_line?: KillLineInfo | null;
+  enemy_counter_pool?: EnemyCounterSkill[];
+  wish_impact?: WishImpactPreview | null;
+  sim_advice?: SimAdvice | null;
   summary: string;
 }
 
@@ -200,6 +251,8 @@ export interface AnalysisPayload {
   advice: BattleAdvice;
   hud_badges: HudBadge[];
   recent_events: BannerEvent[];
+  live_team?: UserTeamConfig | null;
+  is_random_team_mode?: boolean;
   source_label: string;
   latency_ms: number;
 }

@@ -82,6 +82,8 @@ pub struct TeamPetBuild {
     pub bloodline: String,
     #[serde(default)]
     pub is_boss_form: bool,
+    #[serde(default)]
+    pub hp_max_override: Option<i32>,
 }
 
 fn default_nature() -> String {
@@ -138,6 +140,8 @@ pub struct RoiConfig {
     pub banner_self_action: RoiBoxJson,
     pub banner_enemy_action: RoiBoxJson,
     pub lead_slots: Vec<RoiBoxJson>,
+    #[serde(default)]
+    pub lead_hp_slots: Vec<RoiBoxJson>,
     pub skills: Vec<SkillRoiJson>,
 }
 
@@ -184,6 +188,13 @@ pub struct UnitState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AutoTeamSlot {
+    pub pet_name: String,
+    pub hp_max: Option<i32>,
+    pub inferred_hp_iv: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BattleState {
     pub scene: BattleScene,
     pub self_unit: UnitState,
@@ -193,6 +204,8 @@ pub struct BattleState {
     pub banner_events: Vec<BannerEvent>,
     pub enemy_revealed_pets: Vec<String>,
     pub auto_team_pets: Vec<String>,
+    #[serde(default)]
+    pub auto_team_slots: Vec<AutoTeamSlot>,
     #[serde(default)]
     pub enemy_defense_on_cd: bool,
     pub frame_size: (u32, u32),
@@ -271,6 +284,50 @@ pub struct HudBadge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KillLineInfo {
+    pub enemy_phys_power_needed: i32,
+    pub enemy_magic_power_needed: i32,
+    pub self_phys_power_needed: i32,
+    pub self_magic_power_needed: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnemyCounterSkill {
+    pub name: String,
+    pub category: String,
+    pub cost: i32,
+    pub effect_summary: String,
+    pub is_observed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WishImpactPreview {
+    pub bloodline: String,
+    pub category: String,
+    pub type_mult: f64,
+    pub base_min_pct: f64,
+    pub base_max_pct: f64,
+    pub counter_min_pct: f64,
+    pub counter_max_pct: f64,
+    pub counter_can_ko: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimActionRec {
+    pub label: String,
+    pub action_kind: String,
+    pub visit_pct: f64,
+    pub winrate_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimAdvice {
+    pub engine_label: String,
+    pub winrate_pct: f64,
+    pub top_actions: Vec<SimActionRec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BattleAdvice {
     pub self_name: String,
     pub self_types: Vec<String>,
@@ -286,6 +343,14 @@ pub struct BattleAdvice {
     pub switch_recommendations: Vec<SwitchCandidate>,
     #[serde(default)]
     pub tactical_notes: Vec<String>,
+    #[serde(default)]
+    pub kill_line: Option<KillLineInfo>,
+    #[serde(default)]
+    pub enemy_counter_pool: Vec<EnemyCounterSkill>,
+    #[serde(default)]
+    pub wish_impact: Option<WishImpactPreview>,
+    #[serde(default)]
+    pub sim_advice: Option<SimAdvice>,
     pub summary: String,
 }
 
@@ -295,6 +360,10 @@ pub struct AnalysisPayload {
     pub advice: BattleAdvice,
     pub hud_badges: Vec<HudBadge>,
     pub recent_events: Vec<BannerEvent>,
+    #[serde(default)]
+    pub live_team: Option<UserTeamConfig>,
+    #[serde(default)]
+    pub is_random_team_mode: bool,
     pub source_label: String,
     pub latency_ms: u64,
 }

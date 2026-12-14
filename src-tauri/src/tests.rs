@@ -5,8 +5,12 @@ use crate::damage::{
 };
 use crate::knowledge::{resolve_project_root, KnowledgeBase};
 use crate::memory::MatchMemory;
-use crate::models::{BannerEvent, BattleScene, BattleState, SkillSlotState, UnitState};
+use crate::models::{
+    AutoTeamSlot, BannerEvent, BattleScene, BattleState, RoiConfig, SkillSlotState, TeamPetBuild,
+    UnitState,
+};
 use crate::replay::{list_replays, save_replay, MatchReplay, ReplayTurn};
+use crate::sim_bridge::SimRuntime;
 use crate::team::default_user_team;
 use crate::vision::capture::load_image_rgb;
 use crate::vision::parser::BattleScreenParser;
@@ -177,7 +181,7 @@ fn test_team_switch_recommendations() {
         ..Default::default()
     };
 
-    let (advice, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, Some(&team));
+    let (advice, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, Some(&team), None);
     assert_eq!(advice.switch_recommendations.len(), 5);
     // All 5 bench candidates should be scored and sorted descending
     assert!(
@@ -249,7 +253,7 @@ fn test_v05_payoff_matrix_and_defense_cd() {
         ..Default::default()
     };
 
-    let (advice_no_cd, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, None);
+    let (advice_no_cd, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, None, None);
     let sound_no_cd = advice_no_cd
         .skill_evaluations
         .iter()
@@ -277,7 +281,7 @@ fn test_v05_payoff_matrix_and_defense_cd() {
     assert!(mem.enemy_defense_on_cd, "enemy defense should be on CD after 羽翼庇护");
 
     state.enemy_defense_on_cd = mem.enemy_defense_on_cd;
-    let (advice_cd, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, None);
+    let (advice_cd, _) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, None, None);
     let sound_cd = advice_cd
         .skill_evaluations
         .iter()
@@ -376,7 +380,7 @@ fn test_vision_end_to_end_sample_duck() {
     assert_eq!(s4.cost, Some(1));
 
     let team = default_user_team();
-    let (advice, badges) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, Some(&team));
+    let (advice, badges) = TacticalAdvisor::analyze(&kb, &state, &parser.rois, Some(&team), None);
     assert_eq!(advice.skill_evaluations.len(), 4);
     assert_eq!(advice.switch_recommendations.len(), 5);
     assert!(!badges.is_empty());
@@ -398,13 +402,14 @@ fn test_multi_scene_video_frames() {
     let lobby = load_image_rgb(&scenes_dir.join("lobby_overworld.jpg")).unwrap();
     let s_lobby = parser.parse(&lobby, &kb);
     assert_eq!(s_lobby.scene, BattleScene::Overworld);
-    let (_, lobby_badges) = TacticalAdvisor::analyze(&kb, &s_lobby, &parser.rois, Some(&team));
+    let (_, lobby_badges) = TacticalAdvisor::analyze(&kb, &s_lobby, &parser.rois, Some(&team), None);
     assert!(lobby_badges.is_empty());
 
-    // 2. LeadSelection -> scans 6-pet roster
+    // 2. LeadSelection -> scans 6-pet roster + HP
     let lead = load_image_rgb(&scenes_dir.join("lead_select.jpg")).unwrap();
     let s_lead = parser.parse(&lead, &kb);
     println!("LeadSelection pets: {:?}", s_lead.auto_team_pets);
+    println!("LeadSelection slots: {:?}", s_lead.auto_team_slots);
     assert_eq!(s_lead.scene, BattleScene::LeadSelection);
     assert!(
         s_lead.auto_team_pets.len() >= 4,
@@ -413,6 +418,17 @@ fn test_multi_scene_video_frames() {
     );
     assert!(s_lead.auto_team_pets.iter().any(|p| p == "龙息帕尔"));
     assert!(s_lead.auto_team_pets.iter().any(|p| p == "伊兰亚龙"));
+    let hp_hits = s_lead
+        .auto_team_slots
+        .iter()
+        .filter(|s| s.hp_max.is_some())
+        .count();
+    assert!(
+        hp_hits >= 4,
+        "expected >=4 lead HP OCR hits, got {}: {:?}",
+        hp_hits,
+        s_lead.auto_team_slots
+    );
 
     // 3. Enemy cast banner -> catches 吓退
     let cast = load_image_rgb(&scenes_dir.join("enemy_cast_banner.jpg")).unwrap();
@@ -447,4 +463,125 @@ fn test_multi_scene_video_frames() {
     let s_turn = parser.parse(&turn, &kb);
     assert_eq!(s_turn.scene, BattleScene::BattleTurnReady);
     assert_eq!(s_turn.self_unit.name, "鸭吉吉");
+}
+
+#[test]
+fn test_v06_sim_bridge_kill_line_and_random_team() {
+    let root = resolve_project_root();
+    let data_dir = root.join("data");
+    let kb = KnowledgeBase::load_from_dir(&data_dir).unwrap();
+    let sim = SimRuntime::load(&data_dir).expect("SimRuntime should load DB + PPO net");
+    assert!(sim.net.is_some(), "expected pvp_policy_value.json to load");
+
+    let rois: RoiConfig = serde_json::from_str(
+        &std::fs::read_to_string(root.join("config").join("rois_16_9.json")).unwrap(),
+    )
+    .unwrap();
+
+    let saved_team = default_user_team();
+    let mut mem = MatchMemory::default();
+
+    // Simulate LeadSelection with random pets not in default_user_team
+    let lead_state = BattleState {
+        scene: BattleScene::LeadSelection,
+        auto_team_pets: vec!["鸭吉吉".into(), "龙息帕尔".into(), "古卷执政官".into()],
+        auto_team_slots: vec![
+            AutoTeamSlot {
+                pet_name: "鸭吉吉".into(),
+                hp_max: Some(403),
+                inferred_hp_iv: Some(true),
+            },
+            AutoTeamSlot {
+                pet_name: "龙息帕尔".into(),
+                hp_max: Some(442),
+                inferred_hp_iv: Some(true),
+            },
+            AutoTeamSlot {
+                pet_name: "古卷执政官".into(),
+                hp_max: Some(410),
+                inferred_hp_iv: Some(true),
+            },
+        ],
+        ..Default::default()
+    };
+    mem.update_from_state(&lead_state, &kb);
+
+    let turn_state = BattleState {
+        scene: BattleScene::BattleTurnReady,
+        self_unit: UnitState {
+            raw_name: "鸭吉吉".into(),
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: Some(403),
+            hp_max: Some(403),
+            hp_percent: Some(100.0),
+            energy: Some(10),
+            energy_max: Some(10),
+        },
+        enemy_unit: UnitState {
+            raw_name: "鸭吉吉".into(),
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: None,
+            hp_max: None,
+            hp_percent: Some(100.0),
+            energy: Some(10),
+            energy_max: Some(10),
+        },
+        self_skills: vec![
+            SkillSlotState {
+                slot: 1,
+                raw_name: "音波弹".into(),
+                name: "音波弹".into(),
+                cost: Some(1),
+                live_power: Some(112),
+                raw_power: "112".into(),
+            },
+            SkillSlotState {
+                slot: 2,
+                raw_name: "羽翼庇护".into(),
+                name: "羽翼庇护".into(),
+                cost: Some(2),
+                live_power: None,
+                raw_power: "--".into(),
+            },
+        ],
+        ..Default::default()
+    };
+    mem.update_from_state(&turn_state, &kb);
+
+    // Non-destructive live override
+    mem.set_live_override(TeamPetBuild {
+        pet_name: "龙息帕尔".into(),
+        nature: "固执（+物攻 -魔攻）".into(),
+        ivs: vec!["hp".into(), "atk".into(), "spd".into()],
+        skills: vec![],
+        bloodline: "".into(),
+        is_boss_form: false,
+        hp_max_override: None,
+    });
+
+    let (eff_team, is_random) = mem.effective_team(&saved_team, &kb);
+    assert!(is_random, "expected random team mode when non-preset pets scanned");
+    assert_eq!(eff_team.slots.len(), 3);
+    assert_eq!(eff_team.slots[1].nature, "固执（+物攻 -魔攻）");
+    assert!(eff_team.slots[0].skills.contains(&"音波弹".to_string()));
+    // Saved fixed preset remains completely untouched
+    assert_eq!(saved_team.slots[1].pet_name, "贝古斯");
+
+    let (advice, badges) =
+        TacticalAdvisor::analyze(&kb, &turn_state, &rois, Some(&eff_team), Some(&sim));
+
+    let sim_advice = advice.sim_advice.expect("sim_advice missing");
+    assert!((0.0..=100.0).contains(&sim_advice.winrate_pct));
+    assert!(!sim_advice.top_actions.is_empty());
+
+    let kl = advice.kill_line.expect("kill_line missing");
+    assert!(kl.enemy_phys_power_needed > 0 && kl.enemy_magic_power_needed > 0);
+
+    let wish = advice.wish_impact.expect("wish_impact missing");
+    assert!(wish.counter_max_pct > wish.base_max_pct * 2.2);
+
+    assert!(!advice.enemy_counter_pool.is_empty());
+    assert!(badges.iter().any(|b| b.title.contains("胜率")));
 }

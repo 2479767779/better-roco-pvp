@@ -1,5 +1,8 @@
+use crate::damage::infer_hp_iv_from_max_hp;
 use crate::knowledge::KnowledgeBase;
-use crate::models::{BannerEvent, BattleScene, BattleState, TeamPetBuild, UserTeamConfig};
+use crate::models::{
+    AutoTeamSlot, BannerEvent, BattleScene, BattleState, TeamPetBuild, UserTeamConfig,
+};
 use crate::replay::{MatchReplay, ReplayTurn};
 use std::collections::HashMap;
 
@@ -9,6 +12,9 @@ pub struct MatchMemory {
     pub enemy_skills_by_pet: HashMap<String, Vec<String>>,
     pub enemy_revealed_pets: Vec<String>,
     pub auto_detected_team: Vec<String>,
+    pub auto_team_slots: Vec<AutoTeamSlot>,
+    pub self_skills_by_pet: HashMap<String, Vec<String>>,
+    pub live_team_overrides: HashMap<String, TeamPetBuild>,
     pub recent_events: Vec<BannerEvent>,
     pub enemy_defense_on_cd: bool,
     pub current_replay: MatchReplay,
@@ -19,9 +25,42 @@ impl MatchMemory {
         self.enemy_skills_by_pet.clear();
         self.enemy_revealed_pets.clear();
         self.auto_detected_team.clear();
+        self.auto_team_slots.clear();
+        self.self_skills_by_pet.clear();
+        self.live_team_overrides.clear();
         self.recent_events.clear();
         self.enemy_defense_on_cd = false;
         self.current_replay = MatchReplay::new();
+    }
+
+    pub fn set_live_override(&mut self, build: TeamPetBuild) {
+        if !build.pet_name.trim().is_empty() {
+            self.live_team_overrides
+                .insert(build.pet_name.clone(), build);
+        }
+    }
+
+    fn upsert_auto_slot(&mut self, incoming: AutoTeamSlot) {
+        if incoming.pet_name.is_empty() {
+            return;
+        }
+        if !self.auto_detected_team.contains(&incoming.pet_name) {
+            self.auto_detected_team.push(incoming.pet_name.clone());
+        }
+        if let Some(existing) = self
+            .auto_team_slots
+            .iter_mut()
+            .find(|s| s.pet_name == incoming.pet_name)
+        {
+            if incoming.hp_max.is_some() {
+                existing.hp_max = incoming.hp_max;
+            }
+            if incoming.inferred_hp_iv.is_some() {
+                existing.inferred_hp_iv = incoming.inferred_hp_iv;
+            }
+        } else {
+            self.auto_team_slots.push(incoming);
+        }
     }
 
     pub fn update_from_state(&mut self, state: &BattleState, kb: &KnowledgeBase) {
@@ -31,10 +70,47 @@ impl MatchMemory {
         }
         self.last_scene = state.scene;
 
-        if !state.auto_team_pets.is_empty() {
-            for p in &state.auto_team_pets {
-                if !self.auto_detected_team.contains(p) {
-                    self.auto_detected_team.push(p.clone());
+        for slot in &state.auto_team_slots {
+            self.upsert_auto_slot(slot.clone());
+        }
+        for p in &state.auto_team_pets {
+            if !p.is_empty()
+                && !self
+                    .auto_team_slots
+                    .iter()
+                    .any(|s| s.pet_name == *p)
+            {
+                self.upsert_auto_slot(AutoTeamSlot {
+                    pet_name: p.clone(),
+                    hp_max: None,
+                    inferred_hp_iv: None,
+                });
+            }
+        }
+
+        // Remember observed self skills & live max HP whenever active on field
+        if state.scene == BattleScene::BattleTurnReady && !state.self_unit.name.is_empty() {
+            let self_name = state.self_unit.name.clone();
+            if let Some(hp) = state.self_unit.hp_max.filter(|&h| h > 0) {
+                let inf = kb
+                    .get_pet(&self_name)
+                    .map(|p| infer_hp_iv_from_max_hp(p, hp, state.self_unit.level.max(1)));
+                self.upsert_auto_slot(AutoTeamSlot {
+                    pet_name: self_name.clone(),
+                    hp_max: Some(hp),
+                    inferred_hp_iv: inf,
+                });
+            }
+
+            let list = self.self_skills_by_pet.entry(self_name).or_default();
+            for sk in &state.self_skills {
+                let nm = if !sk.name.is_empty() {
+                    &sk.name
+                } else {
+                    &sk.raw_name
+                };
+                if !nm.is_empty() && kb.match_skill(nm).is_some() && !list.contains(nm) {
+                    list.push(nm.clone());
                 }
             }
         }
@@ -180,35 +256,123 @@ impl MatchMemory {
         out
     }
 
-    /// If LeadSelection auto-scanned a Random Draft 6-pet roster, synthesize a dynamic team
-    /// reusing any matching saved builds from `saved_team`.
-    pub fn effective_team(&self, saved_team: &UserTeamConfig, kb: &KnowledgeBase) -> UserTeamConfig {
-        if self.auto_detected_team.len() < 2 {
-            return saved_team.clone();
+    fn enrich_slot(
+        &self,
+        mut build: TeamPetBuild,
+        auto_slot: Option<&AutoTeamSlot>,
+    ) -> TeamPetBuild {
+        if let Some(ov) = self.live_team_overrides.get(&build.pet_name) {
+            build.nature = ov.nature.clone();
+            build.ivs = ov.ivs.clone();
+            if !ov.bloodline.is_empty() {
+                build.bloodline = ov.bloodline.clone();
+            }
         }
+        if let Some(slot) = auto_slot {
+            if slot.hp_max.is_some() {
+                build.hp_max_override = slot.hp_max;
+            }
+        }
+        if let Some(obs_skills) = self.self_skills_by_pet.get(&build.pet_name) {
+            for sk in obs_skills {
+                if !build.skills.contains(sk) {
+                    build.skills.push(sk.clone());
+                }
+            }
+        }
+        build
+    }
+
+    /// Dual-mode team resolution:
+    /// - If LeadSelection captured >=2 pets and NOT all exist in `saved_team`, enters non-destructive
+    ///   random-team mode (`is_random_mode = true`) without mutating `saved_team`.
+    /// - Returns `(effective_team, is_random_mode)`.
+    pub fn effective_team(
+        &self,
+        saved_team: &UserTeamConfig,
+        kb: &KnowledgeBase,
+    ) -> (UserTeamConfig, bool) {
+        if self.auto_detected_team.len() < 2 {
+            let slots = saved_team
+                .slots
+                .iter()
+                .map(|b| {
+                    let canon = kb
+                        .match_pet(&b.pet_name)
+                        .unwrap_or_else(|| b.pet_name.clone());
+                    let auto_slot = self.auto_team_slots.iter().find(|a| a.pet_name == canon);
+                    self.enrich_slot(b.clone(), auto_slot)
+                })
+                .collect();
+            return (
+                UserTeamConfig {
+                    team_name: saved_team.team_name.clone(),
+                    slots,
+                },
+                false,
+            );
+        }
+
+        let all_in_preset = self.auto_detected_team.iter().all(|name| {
+            saved_team
+                .slots
+                .iter()
+                .any(|s| kb.match_pet(&s.pet_name).as_deref() == Some(name.as_str()))
+        });
+
         let slots = self
             .auto_detected_team
             .iter()
             .map(|name| {
-                if let Some(existing) = saved_team.slots.iter().find(|s| {
-                    kb.match_pet(&s.pet_name).as_deref() == Some(name.as_str())
-                }) {
-                    existing.clone()
-                } else {
-                    TeamPetBuild {
-                        pet_name: name.clone(),
-                        nature: "平衡".to_string(),
-                        ivs: vec!["hp".into(), "spd".into(), "matk".into()],
-                        skills: vec![],
-                        bloodline: String::new(),
-                        is_boss_form: false,
-                    }
+                let auto_slot = self.auto_team_slots.iter().find(|a| a.pet_name == *name);
+                if let Some(existing) = saved_team
+                    .slots
+                    .iter()
+                    .find(|s| kb.match_pet(&s.pet_name).as_deref() == Some(name.as_str()))
+                {
+                    return self.enrich_slot(existing.clone(), auto_slot);
                 }
+
+                // Auto-infer up to 3 IVs: HP if observed >= midpoint, plus dominant offense + spd
+                let mut ivs = Vec::new();
+                if auto_slot.and_then(|s| s.inferred_hp_iv).unwrap_or(true) {
+                    ivs.push("hp".to_string());
+                }
+                let primary_atk = kb
+                    .get_pet(name)
+                    .map(|p| {
+                        let a = p.base_stats.get("atk").copied().unwrap_or(80);
+                        let m = p.base_stats.get("matk").copied().unwrap_or(80);
+                        if a > m {
+                            "atk"
+                        } else {
+                            "matk"
+                        }
+                    })
+                    .unwrap_or("matk");
+                ivs.push(primary_atk.to_string());
+                ivs.push("spd".to_string());
+                ivs.truncate(3);
+
+                let build = TeamPetBuild {
+                    pet_name: name.clone(),
+                    nature: "未知/随机".to_string(),
+                    ivs,
+                    skills: Vec::new(),
+                    bloodline: String::new(),
+                    is_boss_form: false,
+                    hp_max_override: auto_slot.and_then(|s| s.hp_max),
+                };
+                self.enrich_slot(build, auto_slot)
             })
             .collect();
-        UserTeamConfig {
-            team_name: "自动识别本局阵容".to_string(),
-            slots,
-        }
+
+        let team_name = if all_in_preset {
+            saved_team.team_name.clone()
+        } else {
+            "本局自动识队 (随机/实机)".to_string()
+        };
+
+        (UserTeamConfig { team_name, slots }, !all_in_preset)
     }
 }

@@ -36,6 +36,7 @@ interface PetDetailResult {
 }
 
 const NATURES = [
+  "未知/随机",
   "胆小（+速度 -物攻）",
   "爽朗（+速度 -魔攻）",
   "急躁（+速度 -物防）",
@@ -229,6 +230,7 @@ const SCENE_LABELS: Record<string, string> = {
 
 export function App() {
   const [tab, setTab] = useState<"battle" | "team" | "dex">("battle");
+  const [teamSubTab, setTeamSubTab] = useState<"live" | "preset">("live");
   const [payload, setPayload] = useState<AnalysisPayload | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [liveActive, setLiveActive] = useState(false);
@@ -271,6 +273,9 @@ export function App() {
 
     const unlisten = listen<AnalysisPayload>("battle-update", (ev) => {
       setPayload(ev.payload);
+      if (ev.payload.is_random_team_mode) {
+        setTeamSubTab("live");
+      }
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -279,10 +284,17 @@ export function App() {
 
   async function refreshWindowStatus() {
     try {
-      const info = await invoke<{ found: boolean; width?: number; height?: number }>(
-        "detect_game_window"
+      const info = await invoke<{
+        found: boolean;
+        title?: string;
+        width?: number;
+        height?: number;
+      }>("detect_game_window");
+      setWindowFound(
+        info.found
+          ? `已检测到游戏: ${info.title || "游戏窗口"} (${info.width}x${info.height})`
+          : "未找到游戏窗口（将回退主屏）"
       );
-      setWindowFound(info.found ? `已检测到游戏 (${info.width}x${info.height})` : "未找到游戏窗口（将回退主屏）");
     } catch {
       setWindowFound("仅桌面模式可用");
     }
@@ -428,6 +440,38 @@ export function App() {
     }
   }
 
+  async function handleUpdateLiveSlot(
+    petName: string,
+    nature: string,
+    ivs: string[],
+    bloodline: string
+  ) {
+    setErrorMsg("");
+    try {
+      const updated = await invoke<AnalysisPayload | null>("update_live_team_slot", {
+        petName,
+        nature,
+        ivs,
+        bloodline,
+      });
+      if (updated) setPayload(updated);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  async function handleApplyLiveToPreset() {
+    setTeamSaveMsg("");
+    setErrorMsg("");
+    try {
+      const saved = await invoke<UserTeamConfig>("apply_live_team_to_preset");
+      setUserTeam(saved);
+      setTeamSaveMsg("已将本局自动识队阵容存入固定队预设");
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
   async function handleDexSearch(q: string) {
     setDexQuery(q);
     try {
@@ -463,7 +507,7 @@ export function App() {
         <div>
           <div className="brand">Better Roco PVP</div>
           <div className="brand-sub">
-            v0.5 ·{" "}
+            v0.6 ·{" "}
             {knowledge
               ? `${knowledge.pet_count} 精灵 · ${knowledge.skill_count} 技能`
               : "加载中"}
@@ -627,6 +671,30 @@ export function App() {
                         <b>速度线：</b>
                         {payload.advice.speed_comparison}
                       </div>
+                      {payload.advice.kill_line && (
+                        <div style={{ marginTop: 4, fontSize: 12, color: "#f8fafc" }}>
+                          <b>逆向斩杀线：</b>
+                          秒敌需物攻显示威力 ≥{" "}
+                          <span className="pill best">
+                            {payload.advice.kill_line.enemy_phys_power_needed}
+                          </span>{" "}
+                          / 魔攻 ≥{" "}
+                          <span className="pill best">
+                            {payload.advice.kill_line.enemy_magic_power_needed}
+                          </span>
+                        </div>
+                      )}
+                      {payload.advice.wish_impact && (
+                        <div style={{ marginTop: 4, fontSize: 12, color: "#e2e8f0" }}>
+                          <b>愿力冲击（{payload.advice.wish_impact.bloodline}·{payload.advice.wish_impact.category}·{payload.advice.wish_impact.type_mult}x）：</b>
+                          常规 {payload.advice.wish_impact.base_min_pct}~{payload.advice.wish_impact.base_max_pct}%{" "}
+                          | 应对状态(2.5x){" "}
+                          <span className={payload.advice.wish_impact.counter_can_ko ? "pill best" : ""}>
+                            {payload.advice.wish_impact.counter_min_pct}~{payload.advice.wish_impact.counter_max_pct}%
+                            {payload.advice.wish_impact.counter_can_ko ? " 可斩杀!" : ""}
+                          </span>
+                        </div>
+                      )}
                       {payload.advice.matchup_notes.map((n, i) => (
                         <div key={i} style={{ color: "#93c5fd" }}>
                           • {n}
@@ -642,7 +710,7 @@ export function App() {
                   </div>
 
                   <div className="card">
-                    <div className="card-title">敌方主流配招与威胁</div>
+                    <div className="card-title">敌方主流配招与防反预警</div>
                     {payload.advice.inferred_sets.map((s, i) => (
                       <div key={i} style={{ fontSize: 12, marginBottom: 8 }}>
                         <span className="pill best">{(s.probability * 100).toFixed(0)}%</span>{" "}
@@ -659,8 +727,68 @@ export function App() {
                         {t.min_pct}~{t.max_pct}%)
                       </div>
                     ))}
+                    {payload.advice.enemy_counter_pool &&
+                      payload.advice.enemy_counter_pool.length > 0 && (
+                        <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #222a3a" }}>
+                          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>
+                            可学防御/应对技能池（防反/打断预警）：
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {payload.advice.enemy_counter_pool.map((c) => (
+                              <span
+                                key={c.name}
+                                className={`pill ${c.is_observed ? "best" : ""}`}
+                                title={c.effect_summary}
+                              >
+                                {c.is_observed ? "✓ " : ""}
+                                {c.name}(★{c.cost} {c.category})
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                   </div>
                 </div>
+
+                {payload.advice.sim_advice && (
+                  <div className="card">
+                    <div
+                      className="card-title"
+                      style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+                    >
+                      <span>
+                        roco-sim 模拟胜率推演 · {payload.advice.sim_advice.engine_label}
+                      </span>
+                      <span
+                        className={`pill ${payload.advice.sim_advice.winrate_pct >= 50 ? "best" : ""}`}
+                        style={{ fontSize: 12 }}
+                      >
+                        预计胜率 {payload.advice.sim_advice.winrate_pct}%
+                      </span>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+                      {payload.advice.sim_advice.top_actions.map((act, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            background: "#121722",
+                            border: i === 0 ? "1px solid rgba(34,197,94,0.5)" : "1px solid #222a3a",
+                            borderRadius: 8,
+                            padding: "6px 10px",
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, color: i === 0 ? "#4ade80" : "#e2e8f0" }}>
+                            #{i + 1} {act.label}
+                          </div>
+                          <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 2 }}>
+                            搜索占比 {act.visit_pct}% · 胜率 {act.winrate_pct}%
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="card">
                   <div
@@ -795,67 +923,188 @@ export function App() {
 
         {tab === "team" && userTeam && (
           <div className="card">
-            <div
-              className="card-title"
-              style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
-            >
-              <span>配置我的 6 宠出战队伍（用于精确面板与联防换宠推荐）</span>
-              <button className="btn" onClick={handleSaveTeam}>
-                保存队伍配置并重算
-              </button>
+            <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className={`tab-btn ${teamSubTab === "live" ? "active" : ""}`}
+                  onClick={() => setTeamSubTab("live")}
+                >
+                  🎲 本局自动识队（随机/实机模式）
+                  {payload?.is_random_team_mode ? " [生效中]" : ""}
+                </button>
+                <button
+                  className={`tab-btn ${teamSubTab === "preset" ? "active" : ""}`}
+                  onClick={() => setTeamSubTab("preset")}
+                >
+                  📌 我的固定队预设
+                </button>
+              </div>
+              {teamSubTab === "live" ? (
+                <button className="btn secondary" onClick={handleApplyLiveToPreset}>
+                  将本局阵容存入固定队
+                </button>
+              ) : (
+                <button className="btn" onClick={handleSaveTeam}>
+                  保存队伍配置并重算
+                </button>
+              )}
             </div>
+
             {teamSaveMsg && (
               <div style={{ color: "#4ade80", fontSize: 12, marginBottom: 8 }}>{teamSaveMsg}</div>
             )}
-            <div className="grid-2">
-              {userTeam.slots.map((slot, idx) => (
-                <div className="card" key={idx} style={{ background: "#121722" }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-                    槽位 {idx + 1}
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <PetCombobox
-                      value={slot.pet_name}
-                      options={knowledge?.pet_names ?? []}
-                      onChange={(val) => updateTeamSlot(idx, { pet_name: val })}
-                      placeholder="点击选择或输入关键词搜索精灵"
-                    />
-                    <select
-                      className="input"
-                      value={slot.nature}
-                      onChange={(e) => updateTeamSlot(idx, { nature: e.target.value })}
-                    >
-                      {NATURES.map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: 8,
-                      marginTop: 8,
-                      fontSize: 12,
-                    }}
-                  >
-                    <span style={{ color: "#94a3b8" }}>10天分(最多3项):</span>
-                    {IV_KEYS.map((iv) => (
-                      <label key={iv.key} style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                        <input
-                          type="checkbox"
-                          checked={slot.ivs.includes(iv.key)}
-                          onChange={() => toggleSlotIv(idx, iv.key)}
-                        />
-                        {iv.label}
-                      </label>
-                    ))}
-                  </div>
+
+            {teamSubTab === "live" ? (
+              <div>
+                <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 10 }}>
+                  {payload?.is_random_team_mode
+                    ? "已检测到随机/动态阵容：直接根据选首发读到的精灵 + 实测 HP 反推生命天分，并在每只宠物上场时自动记住其 4 个技能；以下修改仅作用于本局，不会覆盖你的固定队存档。"
+                    : "选首发画面会自动填充 6 宠与满血 HP（若全部匹配你的固定队预设，则自动套用你的性格与天分；若为随机宠，则进入不覆盖预设的本局随机模式）。"}
                 </div>
-              ))}
-            </div>
+                <div className="grid-2">
+                  {(payload?.live_team?.slots ?? userTeam.slots).map((slot, idx) => {
+                    const autoInfo = payload?.state.auto_team_slots?.find(
+                      (a) => a.pet_name === slot.pet_name
+                    );
+                    return (
+                      <div className="card" key={`${slot.pet_name}_${idx}`} style={{ background: "#121722" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                          <b style={{ fontSize: 13 }}>
+                            #{idx + 1} {slot.pet_name}
+                          </b>
+                          <div style={{ display: "flex", gap: 4 }}>
+                            {(slot.hp_max_override ?? autoInfo?.hp_max) && (
+                              <span className="pill best">
+                                HP {slot.hp_max_override ?? autoInfo?.hp_max}
+                              </span>
+                            )}
+                            {autoInfo?.inferred_hp_iv != null && (
+                              <span className="pill">
+                                {autoInfo.inferred_hp_iv ? "含生命天分" : "无生命天分"}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <select
+                          className="input"
+                          value={slot.nature}
+                          onChange={(e) =>
+                            handleUpdateLiveSlot(
+                              slot.pet_name,
+                              e.target.value,
+                              slot.ivs,
+                              slot.bloodline
+                            )
+                          }
+                        >
+                          {NATURES.map((n) => (
+                            <option key={n} value={n}>
+                              {n}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, fontSize: 12 }}>
+                          <span style={{ color: "#94a3b8" }}>本局天分(可选微调):</span>
+                          {IV_KEYS.map((iv) => (
+                            <label key={iv.key} style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                              <input
+                                type="checkbox"
+                                checked={slot.ivs.includes(iv.key)}
+                                onChange={() => {
+                                  const nextIvs = slot.ivs.includes(iv.key)
+                                    ? slot.ivs.filter((k) => k !== iv.key)
+                                    : slot.ivs.length < 3
+                                    ? [...slot.ivs, iv.key]
+                                    : slot.ivs;
+                                  handleUpdateLiveSlot(
+                                    slot.pet_name,
+                                    slot.nature,
+                                    nextIvs,
+                                    slot.bloodline
+                                  );
+                                }}
+                              />
+                              {iv.label}
+                            </label>
+                          ))}
+                        </div>
+
+                        <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          {slot.skills.length === 0 ? (
+                            <span style={{ fontSize: 11, color: "#64748b" }}>
+                              待上场自动识别技能（无需手填）
+                            </span>
+                          ) : (
+                            slot.skills.map((sk) => (
+                              <span key={sk} className="pill">
+                                {sk}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 10 }}>
+                  用于固定天梯队伍：配置好后保存到本地 `data/user_team.json`，选首发命中时会自动套用此预设。
+                </div>
+                <div className="grid-2">
+                  {userTeam.slots.map((slot, idx) => (
+                    <div className="card" key={idx} style={{ background: "#121722" }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                        槽位 {idx + 1}
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                        <PetCombobox
+                          value={slot.pet_name}
+                          options={knowledge?.pet_names ?? []}
+                          onChange={(val) => updateTeamSlot(idx, { pet_name: val })}
+                          placeholder="点击选择或输入关键词搜索精灵"
+                        />
+                        <select
+                          className="input"
+                          value={slot.nature}
+                          onChange={(e) => updateTeamSlot(idx, { nature: e.target.value })}
+                        >
+                          {NATURES.map((n) => (
+                            <option key={n} value={n}>
+                              {n}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          marginTop: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <span style={{ color: "#94a3b8" }}>10天分(最多3项):</span>
+                        {IV_KEYS.map((iv) => (
+                          <label key={iv.key} style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                            <input
+                              type="checkbox"
+                              checked={slot.ivs.includes(iv.key)}
+                              onChange={() => toggleSlotIv(idx, iv.key)}
+                            />
+                            {iv.label}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

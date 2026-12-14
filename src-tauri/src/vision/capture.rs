@@ -1,13 +1,14 @@
 use image::{DynamicImage, RgbImage};
 use std::path::Path;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic,
-    IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+    EnumWindows, GetClientRect, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -18,15 +19,43 @@ pub struct CaptureRect {
     pub height: i32,
 }
 
+#[derive(Debug, Clone)]
+pub struct DetectedWindow {
+    pub rect: CaptureRect,
+    pub title: String,
+}
+
 pub fn load_image_rgb(path: &Path) -> Result<RgbImage, String> {
     let img: DynamicImage =
         image::open(path).map_err(|e| format!("Failed to open image {}: {e}", path.display()))?;
     Ok(img.to_rgb8())
 }
 
+const EXCLUDED_WINDOW_TERMS: [&str; 18] = [
+    "better roco",
+    "chrome",
+    "edge",
+    "firefox",
+    "browser",
+    "wiki",
+    "百科",
+    "showdown",
+    "bilibili",
+    "哔哩哔哩",
+    "antigravity",
+    "visual studio",
+    "code",
+    "github",
+    "explorer",
+    "powershell",
+    "cmd",
+    "wegame",
+];
+
 struct EnumState {
     keywords: Vec<String>,
-    found: Option<CaptureRect>,
+    self_pid: u32,
+    found: Option<DetectedWindow>,
 }
 
 unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -34,6 +63,13 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
         return BOOL(1);
     }
+
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == state.self_pid {
+        return BOOL(1);
+    }
+
     let len = GetWindowTextLengthW(hwnd);
     if len <= 0 {
         return BOOL(1);
@@ -43,22 +79,53 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if read <= 0 {
         return BOOL(1);
     }
-    let title = String::from_utf16_lossy(&buf[..read as usize]).to_lowercase();
+    let raw_title = String::from_utf16_lossy(&buf[..read as usize]);
+    let title_lower = raw_title.to_lowercase();
+
+    if EXCLUDED_WINDOW_TERMS
+        .iter()
+        .any(|term| title_lower.contains(term))
+    {
+        return BOOL(1);
+    }
+
     if state
         .keywords
         .iter()
-        .any(|kw| title.contains(&kw.to_lowercase()))
+        .any(|kw| title_lower.contains(&kw.to_lowercase()))
     {
+        let mut crect = RECT::default();
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetClientRect(hwnd, &mut crect).is_ok()
+            && ClientToScreen(hwnd, &mut pt).as_bool()
+            && crect.right >= 640
+            && crect.bottom >= 360
+        {
+            state.found = Some(DetectedWindow {
+                rect: CaptureRect {
+                    left: pt.x,
+                    top: pt.y,
+                    width: crect.right,
+                    height: crect.bottom,
+                },
+                title: raw_title,
+            });
+            return BOOL(0);
+        }
+
         let mut rect = RECT::default();
         if GetWindowRect(hwnd, &mut rect).is_ok() {
             let w = rect.right - rect.left;
             let h = rect.bottom - rect.top;
             if w >= 640 && h >= 360 {
-                state.found = Some(CaptureRect {
-                    left: rect.left,
-                    top: rect.top,
-                    width: w,
-                    height: h,
+                state.found = Some(DetectedWindow {
+                    rect: CaptureRect {
+                        left: rect.left,
+                        top: rect.top,
+                        width: w,
+                        height: h,
+                    },
+                    title: raw_title,
                 });
                 return BOOL(0);
             }
@@ -67,9 +134,10 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-pub fn find_game_window_rect(keywords: &[&str]) -> Option<CaptureRect> {
+pub fn find_game_window(keywords: &[&str]) -> Option<DetectedWindow> {
     let mut state = EnumState {
         keywords: keywords.iter().map(|s| s.to_string()).collect(),
+        self_pid: std::process::id(),
         found: None,
     };
     unsafe {
@@ -79,10 +147,16 @@ pub fn find_game_window_rect(keywords: &[&str]) -> Option<CaptureRect> {
     state.found
 }
 
+pub fn find_game_window_rect(keywords: &[&str]) -> Option<CaptureRect> {
+    find_game_window(keywords).map(|w| w.rect)
+}
+
 pub fn capture_screen_rgb(keywords: &[&str]) -> Result<(RgbImage, Option<CaptureRect>, String), String> {
-    let game_rect = find_game_window_rect(keywords);
-    let (rect, label) = if let Some(r) = game_rect {
-        (r, format!("游戏窗口 ({}x{})", r.width, r.height))
+    let detected = find_game_window(keywords);
+    let game_rect = detected.as_ref().map(|w| w.rect);
+    let (rect, label) = if let Some(w) = detected {
+        let r = w.rect;
+        (r, format!("游戏窗口: {} ({}x{})", w.title, r.width, r.height))
     } else {
         let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         let r = CaptureRect {

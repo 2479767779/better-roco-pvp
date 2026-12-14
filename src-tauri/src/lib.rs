@@ -5,6 +5,7 @@ pub mod knowledge;
 pub mod memory;
 pub mod models;
 pub mod replay;
+pub mod sim_bridge;
 pub mod team;
 pub mod vision;
 
@@ -15,12 +16,13 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use dispatcher::{align_hud_to_rect, spawn_live_loop, AppEngine};
 use knowledge::{resolve_project_root, KnowledgeBase};
 use memory::MatchMemory;
-use models::{AnalysisPayload, PetData, SkillData, UserTeamConfig};
+use models::{AnalysisPayload, PetData, SkillData, TeamPetBuild, UserTeamConfig};
+use sim_bridge::SimRuntime;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
-use vision::capture::{find_game_window_rect, load_image_rgb};
+use vision::capture::{find_game_window, find_game_window_rect, load_image_rgb};
 use vision::parser::BattleScreenParser;
 
 struct ManagedEngine(Arc<AppEngine>);
@@ -153,9 +155,12 @@ fn save_user_team(
             &p.state,
             &engine.0.parser.rois,
             Some(&team_cfg),
+            engine.0.sim_runtime.as_ref(),
         );
         p.advice = advice;
         p.hud_badges = badges;
+        p.live_team = Some(team_cfg);
+        p.is_random_team_mode = false;
         if let Ok(mut lp) = engine.0.last_payload.lock() {
             *lp = Some(p.clone());
         }
@@ -167,13 +172,14 @@ fn save_user_team(
 
 #[tauri::command]
 fn detect_game_window() -> serde_json::Value {
-    match find_game_window_rect(&["洛克王国", "Roco"]) {
-        Some(r) => serde_json::json!({
+    match find_game_window(&["洛克王国", "Roco"]) {
+        Some(w) => serde_json::json!({
             "found": true,
-            "width": r.width,
-            "height": r.height,
-            "left": r.left,
-            "top": r.top,
+            "title": w.title,
+            "width": w.rect.width,
+            "height": w.rect.height,
+            "left": w.rect.left,
+            "top": w.rect.top,
         }),
         None => serde_json::json!({ "found": false }),
     }
@@ -241,6 +247,7 @@ fn set_observed_enemy_skills(
             &p.state,
             &engine.0.parser.rois,
             team_guard.as_ref(),
+            engine.0.sim_runtime.as_ref(),
         );
         p.advice = advice;
         p.hud_badges = badges;
@@ -310,6 +317,7 @@ fn reset_match_memory(
         p.state.enemy_observed_skills.clear();
         p.state.enemy_revealed_pets.clear();
         p.state.auto_team_pets.clear();
+        p.state.auto_team_slots.clear();
         p.recent_events.clear();
         let team_guard = engine.0.user_team.lock().ok().map(|g| g.clone());
         let (advice, badges) = advisor::TacticalAdvisor::analyze(
@@ -317,9 +325,12 @@ fn reset_match_memory(
             &p.state,
             &engine.0.parser.rois,
             team_guard.as_ref(),
+            engine.0.sim_runtime.as_ref(),
         );
         p.advice = advice;
         p.hud_badges = badges;
+        p.live_team = team_guard;
+        p.is_random_team_mode = false;
         if let Ok(mut lp) = engine.0.last_payload.lock() {
             *lp = Some(p.clone());
         }
@@ -369,14 +380,112 @@ fn list_match_replays(engine: State<'_, ManagedEngine>) -> Vec<replay::ReplaySum
     replay::list_replays(&engine.0.project_root)
 }
 
+#[tauri::command]
+fn update_live_team_slot(
+    app: AppHandle,
+    engine: State<'_, ManagedEngine>,
+    pet_name: String,
+    nature: String,
+    ivs: Vec<String>,
+    bloodline: Option<String>,
+) -> Result<Option<AnalysisPayload>, String> {
+    let saved_team = engine
+        .0
+        .user_team
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| team::default_user_team());
+
+    let (effective_team, is_rand) = {
+        let mut mem = engine
+            .0
+            .match_memory
+            .lock()
+            .map_err(|_| "Failed to lock match memory".to_string())?;
+        let canon = engine
+            .0
+            .kb
+            .match_pet(&pet_name)
+            .unwrap_or_else(|| pet_name.clone());
+        mem.set_live_override(TeamPetBuild {
+            pet_name: canon,
+            nature,
+            ivs,
+            skills: vec![],
+            bloodline: bloodline.unwrap_or_default(),
+            is_boss_form: false,
+            hp_max_override: None,
+        });
+        mem.effective_team(&saved_team, &engine.0.kb)
+    };
+
+    let prev = engine.0.last_payload.lock().ok().and_then(|g| g.clone());
+    if let Some(mut p) = prev {
+        let (advice, badges) = advisor::TacticalAdvisor::analyze(
+            &engine.0.kb,
+            &p.state,
+            &engine.0.parser.rois,
+            Some(&effective_team),
+            engine.0.sim_runtime.as_ref(),
+        );
+        p.advice = advice;
+        p.hud_badges = badges;
+        p.live_team = Some(effective_team);
+        p.is_random_team_mode = is_rand;
+        if let Ok(mut lp) = engine.0.last_payload.lock() {
+            *lp = Some(p.clone());
+        }
+        let _ = app.emit("battle-update", &p);
+        return Ok(Some(p));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn apply_live_team_to_preset(engine: State<'_, ManagedEngine>) -> Result<UserTeamConfig, String> {
+    let saved_team = engine
+        .0
+        .user_team
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| team::default_user_team());
+
+    let (mut effective, _) = engine
+        .0
+        .match_memory
+        .lock()
+        .map_err(|_| "Failed to lock match memory".to_string())?
+        .effective_team(&saved_team, &engine.0.kb);
+
+    if effective.slots.is_empty() {
+        return Err("当前暂无已识别的本局阵容".to_string());
+    }
+    while effective.slots.len() < 6 {
+        let idx = effective.slots.len();
+        if let Some(fallback) = saved_team.slots.get(idx) {
+            effective.slots.push(fallback.clone());
+        } else {
+            break;
+        }
+    }
+    effective.team_name = "我的主力固定队".to_string();
+    team::save_user_team(&engine.0.project_root, &effective)?;
+    if let Ok(mut g) = engine.0.user_team.lock() {
+        *g = effective.clone();
+    }
+    Ok(effective)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = resolve_project_root();
-    let kb = KnowledgeBase::load_from_dir(&root.join("data"))
+    let data_dir = root.join("data");
+    let kb = KnowledgeBase::load_from_dir(&data_dir)
         .expect("Failed to load data/roco_world.db or JSON fallback");
+    let sim_runtime = SimRuntime::load(&data_dir);
     let parser = BattleScreenParser::load(
         &root.join("config").join("rois_16_9.json"),
-        &root.join("data").join("models"),
+        &data_dir.join("models"),
     )
     .expect("Failed to load ROI config or PP-OCRv4 models");
     let user_team = team::load_user_team(&root);
@@ -384,6 +493,7 @@ pub fn run() {
     let engine = Arc::new(AppEngine {
         kb,
         parser,
+        sim_runtime,
         project_root: root,
         observed_skills: Mutex::new(Vec::new()),
         user_team: Mutex::new(user_team),
@@ -412,6 +522,8 @@ pub fn run() {
             calc_starfall_damage,
             save_match_replay,
             list_match_replays,
+            update_live_team_slot,
+            apply_live_team_to_preset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

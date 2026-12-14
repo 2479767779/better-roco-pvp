@@ -1,12 +1,14 @@
 use crate::damage::{
-    calculate_damage, estimate_speed_range, estimate_stats, ivs_from_list, nature_multipliers,
+    calculate_damage, estimate_speed_range, estimate_stats, is_random_nature, ivs_from_list,
+    nature_multipliers, reverse_kill_display_power,
 };
 use crate::knowledge::KnowledgeBase;
 use crate::models::{
-    BattleAdvice, BattleScene, BattleState, DamageEstimate, EnemyThreat, HudBadge, InferredSet,
-    PetData, RoiConfig, SkillData, SkillEvaluation, SkillSlotState, SwitchCandidate,
-    UserTeamConfig,
+    BattleAdvice, BattleScene, BattleState, DamageEstimate, EnemyCounterSkill, EnemyThreat,
+    HudBadge, InferredSet, KillLineInfo, PetData, RoiConfig, SimAdvice, SkillData, SkillEvaluation,
+    SkillSlotState, SwitchCandidate, UserTeamConfig, WishImpactPreview,
 };
+use crate::sim_bridge::SimRuntime;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -197,6 +199,7 @@ impl TacticalAdvisor {
         state: &BattleState,
         rois: &RoiConfig,
         user_team: Option<&UserTeamConfig>,
+        sim_runtime: Option<&SimRuntime>,
     ) -> (BattleAdvice, Vec<HudBadge>) {
         let self_name_raw = if !state.self_unit.name.is_empty() {
             &state.self_unit.name
@@ -237,6 +240,10 @@ impl TacticalAdvisor {
             })
         });
 
+        let is_rand_nature = active_build
+            .map(|b| is_random_nature(&b.nature))
+            .unwrap_or(false);
+
         let (self_nat, self_iv) = if let Some(b) = active_build {
             (nature_multipliers(&b.nature), ivs_from_list(&b.ivs))
         } else {
@@ -249,12 +256,17 @@ impl TacticalAdvisor {
             (n, iv)
         };
 
+        let hp_override = state
+            .self_unit
+            .hp_max
+            .or_else(|| active_build.and_then(|b| b.hp_max_override));
+
         let self_stats = estimate_stats(
             &self_pet,
             level,
             Some(&self_nat),
             Some(&self_iv),
-            state.self_unit.hp_max,
+            hp_override,
         );
 
         let mut enemy_iv = HashMap::new();
@@ -272,7 +284,25 @@ impl TacticalAdvisor {
 
         let enemy_spd_range = estimate_speed_range(&enemy_pet, enemy_level);
         let self_spd = self_stats["spd"];
-        let speed_comparison = if self_spd > enemy_spd_range.1 {
+        let speed_comparison = if is_rand_nature {
+            let self_spd_range = estimate_speed_range(&self_pet, level);
+            if self_spd_range.0 > enemy_spd_range.1 {
+                format!(
+                    "随机性格仍稳先手（{}~{} vs 敌方 {}~{}）",
+                    self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
+                )
+            } else if self_spd_range.1 < enemy_spd_range.0 {
+                format!(
+                    "随机性格偏后手（{}~{} vs 敌方 {}~{}）",
+                    self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
+                )
+            } else {
+                format!(
+                    "随机性格速度区间（我方 {}~{} vs 敌方 {}~{}，未减敏即占优）",
+                    self_spd_range.0, self_spd_range.1, enemy_spd_range.0, enemy_spd_range.1
+                )
+            }
+        } else if self_spd > enemy_spd_range.1 {
             format!(
                 "我方明显先手（{} vs 敌方 {}~{}）",
                 self_spd, enemy_spd_range.0, enemy_spd_range.1
@@ -428,6 +458,71 @@ impl TacticalAdvisor {
             &evals,
         );
 
+        let kill_line = Some(KillLineInfo {
+            enemy_phys_power_needed: reverse_kill_display_power(
+                enemy_hp_cur,
+                self_stats["atk"],
+                enemy_stats["def"],
+                level,
+            ),
+            enemy_magic_power_needed: reverse_kill_display_power(
+                enemy_hp_cur,
+                self_stats["matk"],
+                enemy_stats["mdef"],
+                level,
+            ),
+            self_phys_power_needed: reverse_kill_display_power(
+                self_hp_cur,
+                enemy_stats["atk"],
+                self_stats["def"],
+                enemy_level,
+            ),
+            self_magic_power_needed: reverse_kill_display_power(
+                self_hp_cur,
+                enemy_stats["matk"],
+                self_stats["mdef"],
+                enemy_level,
+            ),
+        });
+
+        let enemy_counter_pool = Self::compute_enemy_counter_pool(
+            kb,
+            &enemy_pet.name,
+            &state.enemy_observed_skills,
+            &inferred_sets,
+        );
+
+        let wish_bloodline = active_build
+            .and_then(|b| {
+                let bl = b.bloodline.trim();
+                if bl.is_empty() {
+                    None
+                } else {
+                    Some(bl.to_string())
+                }
+            })
+            .or_else(|| self_pet.types.first().cloned())
+            .unwrap_or_else(|| "普通".to_string());
+
+        let wish_impact = Self::compute_wish_impact_preview(
+            kb,
+            &self_pet,
+            &enemy_pet,
+            &wish_bloodline,
+            level,
+            &self_stats,
+            &enemy_stats,
+            enemy_hp_cur,
+        );
+
+        let fallback_team = UserTeamConfig {
+            team_name: "单宠即时推演".to_string(),
+            slots: vec![],
+        };
+        let sim_advice = sim_runtime.and_then(|rt| {
+            rt.evaluate_live_battle(state, user_team.unwrap_or(&fallback_team), &inferred_sets)
+        });
+
         let summary = if let Some(best) = evals.first().filter(|e| e.affordable) {
             if self_disadvantaged {
                 if let Some(top_sw) = switch_recommendations.first().filter(|s| s.score >= 65.0) {
@@ -458,6 +553,8 @@ impl TacticalAdvisor {
             &inferred_sets,
             &switch_recommendations,
             &tactical_notes,
+            kill_line.as_ref(),
+            sim_advice.as_ref(),
             self_disadvantaged,
             &summary,
             rois,
@@ -477,10 +574,141 @@ impl TacticalAdvisor {
             skill_evaluations: evals,
             switch_recommendations,
             tactical_notes,
+            kill_line,
+            enemy_counter_pool,
+            wish_impact,
+            sim_advice,
             summary,
         };
 
         (advice, hud_badges)
+    }
+
+    fn compute_enemy_counter_pool(
+        kb: &KnowledgeBase,
+        enemy_name: &str,
+        observed_skills: &[String],
+        inferred_sets: &[InferredSet],
+    ) -> Vec<EnemyCounterSkill> {
+        let mut candidate_names: Vec<String> = Vec::new();
+        for s in observed_skills {
+            if !candidate_names.contains(s) {
+                candidate_names.push(s.clone());
+            }
+        }
+        for set in inferred_sets.iter().take(2) {
+            for s in &set.skills {
+                if !candidate_names.contains(s) {
+                    candidate_names.push(s.clone());
+                }
+            }
+        }
+        if let Some(pool) = kb.pet_learnsets.get(enemy_name) {
+            for s in pool {
+                if !candidate_names.contains(s) {
+                    candidate_names.push(s.clone());
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for sname in candidate_names {
+            let Some(sk) = kb.get_skill(&sname) else {
+                continue;
+            };
+            let is_def_or_counter = sk.category == "防御"
+                || sk.tags.iter().any(|t| t == "defense")
+                || sk.effect_summary.contains("应对")
+                || sk.name == "当头棒喝";
+            if !is_def_or_counter {
+                continue;
+            }
+            let is_observed = observed_skills.iter().any(|o| o == &sk.name);
+            out.push(EnemyCounterSkill {
+                name: sk.name.clone(),
+                category: sk.category.clone(),
+                cost: sk.cost,
+                effect_summary: sk.effect_summary.clone(),
+                is_observed,
+            });
+        }
+
+        out.sort_by(|a, b| {
+            b.is_observed
+                .cmp(&a.is_observed)
+                .then_with(|| (b.category == "防御").cmp(&(a.category == "防御")))
+                .then_with(|| a.cost.cmp(&b.cost))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out.truncate(6);
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compute_wish_impact_preview(
+        kb: &KnowledgeBase,
+        self_pet: &PetData,
+        enemy_pet: &PetData,
+        bloodline: &str,
+        level: i32,
+        self_stats: &HashMap<String, i32>,
+        enemy_stats: &HashMap<String, i32>,
+        enemy_hp_cur: i32,
+    ) -> Option<WishImpactPreview> {
+        let is_phys = self_stats.get("atk").copied().unwrap_or(0)
+            >= self_stats.get("matk").copied().unwrap_or(0);
+        let category = if is_phys {
+            "物理".to_string()
+        } else {
+            "魔法".to_string()
+        };
+
+        let make_virtual = |power: i32| SkillData {
+            name: "愿力冲击".to_string(),
+            aliases: vec![],
+            skill_type: bloodline.to_string(),
+            category: category.clone(),
+            cost: 2,
+            power: Some(power),
+            priority: 0,
+            hits: 1,
+            tags: vec![],
+            effect_summary: String::new(),
+        };
+
+        let base_est = calculate_damage(
+            self_pet,
+            enemy_pet,
+            &make_virtual(80),
+            None,
+            level,
+            kb,
+            self_stats,
+            enemy_stats,
+            Some(enemy_hp_cur),
+        )?;
+        let counter_est = calculate_damage(
+            self_pet,
+            enemy_pet,
+            &make_virtual(200),
+            None,
+            level,
+            kb,
+            self_stats,
+            enemy_stats,
+            Some(enemy_hp_cur),
+        )?;
+
+        Some(WishImpactPreview {
+            bloodline: bloodline.to_string(),
+            category,
+            type_mult: base_est.type_mult,
+            base_min_pct: base_est.min_pct,
+            base_max_pct: base_est.max_pct,
+            counter_min_pct: counter_est.min_pct,
+            counter_max_pct: counter_est.max_pct,
+            counter_can_ko: counter_est.is_ko_possible,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1292,6 +1520,8 @@ impl TacticalAdvisor {
         inferred_sets: &[InferredSet],
         switch_recs: &[SwitchCandidate],
         tactical_notes: &[String],
+        kill_line: Option<&KillLineInfo>,
+        sim_advice: Option<&SimAdvice>,
         self_disadvantaged: bool,
         summary: &str,
         rois: &RoiConfig,
@@ -1300,10 +1530,22 @@ impl TacticalAdvisor {
             return Vec::new();
         }
         if state.scene == BattleScene::LeadSelection {
-            let team_str = if state.auto_team_pets.is_empty() {
-                "正在扫描我方首发阵容...".to_string()
+            let team_str = if state.auto_team_slots.is_empty() {
+                if state.auto_team_pets.is_empty() {
+                    "正在扫描我方首发阵容...".to_string()
+                } else {
+                    format!("已识别本局阵容: {}", state.auto_team_pets.join(" / "))
+                }
             } else {
-                format!("已识别本局阵容: {}", state.auto_team_pets.join(" / "))
+                let parts: Vec<String> = state
+                    .auto_team_slots
+                    .iter()
+                    .map(|s| match s.hp_max {
+                        Some(hp) => format!("{}({hp})", s.pet_name),
+                        None => s.pet_name.clone(),
+                    })
+                    .collect();
+                format!("已识别本局阵容: {}", parts.join(" / "))
             };
             return vec![HudBadge {
                 id: "summary".to_string(),
@@ -1318,18 +1560,27 @@ impl TacticalAdvisor {
         }
 
         let mut badges = Vec::new();
-        let summary_detail = if state.enemy_defense_on_cd {
-            format!("[敌方防御CD] {summary}")
-        } else {
-            summary.to_string()
+        let summary_title = match sim_advice {
+            Some(sim) => format!("Expectimax · 实时胜率 {:.1}%", sim.winrate_pct),
+            None => "Expectimax 战术建议".to_string(),
         };
+        let sim_top = sim_advice
+            .and_then(|s| s.top_actions.first())
+            .map(|a| format!("MCTS首推:{}({:.0}%) · ", a.label, a.visit_pct))
+            .unwrap_or_default();
+        let cd_tag = if state.enemy_defense_on_cd {
+            "[敌方防御CD] "
+        } else {
+            ""
+        };
+        let summary_detail = format!("{cd_tag}{sim_top}{summary}");
         badges.push(HudBadge {
             id: "summary".to_string(),
             x: 0.50,
             y: 0.035,
             kind: "summary".to_string(),
             rank: None,
-            title: "Expectimax 战术建议".to_string(),
+            title: summary_title,
             detail: summary_detail,
             accent: "best".to_string(),
         });
@@ -1350,7 +1601,22 @@ impl TacticalAdvisor {
             })
             .unwrap_or_else(|| "暂无主流配置库匹配".to_string());
 
-        let enemy_detail = if let Some(first_note) = tactical_notes.first() {
+        let kill_tag = kill_line
+            .map(|k| {
+                format!(
+                    "斩杀线 物≥{} / 魔≥{}",
+                    k.enemy_phys_power_needed, k.enemy_magic_power_needed
+                )
+            })
+            .unwrap_or_default();
+
+        let enemy_detail = if !kill_tag.is_empty() {
+            if let Some(first_note) = tactical_notes.first() {
+                format!("{kill_tag} · {unrevealed} · {first_note}")
+            } else {
+                format!("{kill_tag} · {unrevealed}")
+            }
+        } else if let Some(first_note) = tactical_notes.first() {
             format!("{unrevealed} · {first_note}")
         } else {
             unrevealed
