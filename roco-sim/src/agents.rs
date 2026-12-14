@@ -2,11 +2,13 @@ use crate::data::SimDatabase;
 use crate::effects::{MacroCategory, NegativeMark, PositiveMark};
 use crate::engine::{step, SimConfig};
 use crate::math::{calculate_hit_damage, type_multiplier, CombatStats, ResistRule, PVP_LEVEL};
+use crate::nn::PolicyValueNet;
 use crate::state::{Action, BattleState, Side, TurnPhase, NUM_ACTIONS};
 use rand::seq::SliceRandom;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use rand::SeedableRng;
+use std::sync::Arc;
 
 pub trait Agent {
     fn name(&self) -> &str;
@@ -668,5 +670,78 @@ impl Agent for SearchAgent {
             }
         }
         dist[0].0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NeuralAgent {
+    pub net: Arc<PolicyValueNet>,
+    pub sample_temp: f64,
+}
+
+impl NeuralAgent {
+    pub fn new(net: Arc<PolicyValueNet>, sample_temp: f64) -> Self {
+        Self { net, sample_temp }
+    }
+}
+
+impl Agent for NeuralAgent {
+    fn name(&self) -> &str {
+        "NeuralAgent(PPO)"
+    }
+
+    fn select_action(
+        &mut self,
+        state: &BattleState,
+        side: Side,
+        db: &SimDatabase,
+        _cfg: &SimConfig,
+        rng: &mut ChaCha8Rng,
+    ) -> Action {
+        let obs = state.observe(side, db);
+        let feat = obs.to_feature_vec();
+        let (logits, _) = self.net.forward(&feat);
+
+        if self.sample_temp > 1e-4 {
+            let inv_t = 1.0 / self.sample_temp as f32;
+            let mut max_l = f32::NEG_INFINITY;
+            for i in 0..NUM_ACTIONS {
+                if obs.legal_actions[i] {
+                    max_l = max_l.max(logits[i] * inv_t);
+                }
+            }
+            let mut probs = [0.0_f64; NUM_ACTIONS];
+            let mut sum = 0.0_f64;
+            for i in 0..NUM_ACTIONS {
+                if obs.legal_actions[i] {
+                    let e = ((logits[i] * inv_t) - max_l).clamp(-40.0, 40.0).exp() as f64;
+                    probs[i] = e;
+                    sum += e;
+                }
+            }
+            if sum > 0.0 {
+                let mut r = rng.gen::<f64>() * sum;
+                for i in 0..NUM_ACTIONS {
+                    if obs.legal_actions[i] {
+                        r -= probs[i];
+                        if r <= 0.0 {
+                            return Action::from_index(i).unwrap_or(Action::GatherEnergy);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut best_idx = None;
+        let mut best_logit = f32::NEG_INFINITY;
+        for i in 0..NUM_ACTIONS {
+            if obs.legal_actions[i] && logits[i] > best_logit {
+                best_logit = logits[i];
+                best_idx = Some(i);
+            }
+        }
+        best_idx
+            .and_then(Action::from_index)
+            .unwrap_or(Action::GatherEnergy)
     }
 }

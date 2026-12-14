@@ -1,8 +1,10 @@
-use crate::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
-use crate::data::{SimDatabase, TeamSlotSpec};
+use crate::agents::{Agent, HeuristicAgent, NeuralAgent, RandomAgent, SearchAgent};
+use crate::data::{resolve_data_dir, SimDatabase, TeamSlotSpec};
 use crate::effects::{MacroCategory, NegativeMark, PositiveMark, StatDiffKind};
 use crate::engine::{step, SimConfig};
-use crate::mcts::ISMctsAgent;
+use crate::mcts::{ISMctsAgent, NeuralMctsAgent};
+use crate::nn::PolicyValueNet;
+use std::sync::Arc;
 use crate::math::{
     compute_stats, freeze_lethal_threshold, starfall_execute_damage, stat_diff_ladder_power,
     type_multiplier, BaseStats, ResistRule, PVP_LEVEL,
@@ -710,5 +712,104 @@ fn test_ismcts_beats_random_and_heuristic() {
     assert!(
         vs_heur_rand >= 23,
         "ISMctsAgent should beat HeuristicAgent >=58% on random teams (got {vs_heur_rand}/40)"
+    );
+}
+
+#[test]
+fn test_neural_net_loads_and_beats_random() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig::default();
+    let mut rng = ChaCha8Rng::seed_from_u64(314);
+
+    let net = Arc::new(PolicyValueNet::load_default().expect("Failed to load pvp_policy_value.json"));
+    let onnx_path = resolve_data_dir()
+        .join("models")
+        .join("pvp_policy_value.onnx");
+    let meta = std::fs::metadata(&onnx_path).expect("pvp_policy_value.onnx missing");
+    assert!(
+        meta.len() > 50_000,
+        "expected ONNX model > 50 KB, got {} bytes",
+        meta.len()
+    );
+
+    let t1 = db.default_meta_team_a();
+    let t2 = db.default_meta_team_b();
+    let st = BattleState::new(&db, &t1, &t2).unwrap();
+    let feat = st.observe(Side::P1, &db).to_feature_vec();
+    let (logits, val) = net.forward(&feat);
+    assert!(logits.iter().all(|x| x.is_finite()));
+    assert!(val.is_finite() && (-1.0..=1.0).contains(&val));
+
+    let mut neural = NeuralAgent::new(net, 0.0);
+    let mut rand_a = RandomAgent;
+    let mut wins = 0usize;
+    for _ in 0..30 {
+        let rt1 = db.random_valid_team(&mut rng, 6);
+        let rt2 = db.random_valid_team(&mut rng, 6);
+        let mut s = BattleState::new(&db, &rt1, &rt2).unwrap();
+        for _ in 0..250 {
+            if matches!(s.phase, TurnPhase::Finished { .. }) {
+                break;
+            }
+            let a1 = neural.select_action(&s, Side::P1, &db, &cfg, &mut rng);
+            let a2 = rand_a.select_action(&s, Side::P2, &db, &cfg, &mut rng);
+            let res = step(&mut s, a1, a2, &db, &cfg, &mut rng);
+            if res.done {
+                break;
+            }
+        }
+        if matches!(
+            s.phase,
+            TurnPhase::Finished {
+                winner: Some(Side::P1)
+            }
+        ) {
+            wins += 1;
+        }
+    }
+    assert!(
+        wins >= 26,
+        "NeuralAgent should beat RandomAgent >=85% (got {wins}/30)"
+    );
+}
+
+#[test]
+fn test_neural_mcts_runs_and_beats_random() {
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let cfg = SimConfig::default();
+    let mut rng = ChaCha8Rng::seed_from_u64(271);
+
+    let net = Arc::new(PolicyValueNet::load_default().expect("Failed to load pvp_policy_value.json"));
+    let mut nmcts = NeuralMctsAgent::new(ISMctsAgent::new(2, 16, 3, 1.4, 0.0), net);
+    let mut rand_a = RandomAgent;
+
+    let mut wins = 0usize;
+    for _ in 0..20 {
+        let rt1 = db.random_valid_team(&mut rng, 6);
+        let rt2 = db.random_valid_team(&mut rng, 6);
+        let mut s = BattleState::new(&db, &rt1, &rt2).unwrap();
+        for _ in 0..250 {
+            if matches!(s.phase, TurnPhase::Finished { .. }) {
+                break;
+            }
+            let a1 = nmcts.select_action(&s, Side::P1, &db, &cfg, &mut rng);
+            let a2 = rand_a.select_action(&s, Side::P2, &db, &cfg, &mut rng);
+            let res = step(&mut s, a1, a2, &db, &cfg, &mut rng);
+            if res.done {
+                break;
+            }
+        }
+        if matches!(
+            s.phase,
+            TurnPhase::Finished {
+                winner: Some(Side::P1)
+            }
+        ) {
+            wins += 1;
+        }
+    }
+    assert!(
+        wins >= 18,
+        "NeuralMctsAgent should beat RandomAgent >=90% (got {wins}/20)"
     );
 }

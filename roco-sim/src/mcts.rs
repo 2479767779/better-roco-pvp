@@ -3,12 +3,14 @@ use crate::data::SimDatabase;
 use crate::effects::MacroCategory;
 use crate::engine::{step, SimConfig};
 use crate::math::{calculate_hit_damage, compute_stats, type_multiplier, PVP_LEVEL};
+use crate::nn::PolicyValueNet;
 use crate::state::{Action, BattleState, Side, TurnPhase, NUM_ACTIONS};
 use rand::seq::SliceRandom;
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub trait LeafEvaluator {
     /// Returns `(policy_priors[NUM_ACTIONS], value_in_minus1_to_1)` from `side`'s perspective.
@@ -631,6 +633,41 @@ impl Agent for ISMctsAgent {
                     }
                 }
             }
+        }
+        analysis.actions[0].0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NeuralMctsAgent {
+    pub mcts: ISMctsAgent,
+    pub net: Arc<PolicyValueNet>,
+}
+
+impl NeuralMctsAgent {
+    pub fn new(mcts: ISMctsAgent, net: Arc<PolicyValueNet>) -> Self {
+        Self { mcts, net }
+    }
+}
+
+impl Agent for NeuralMctsAgent {
+    fn name(&self) -> &str {
+        "NeuralMctsAgent(PPO+IS-MCTS)"
+    }
+
+    fn select_action(
+        &mut self,
+        state: &BattleState,
+        side: Side,
+        db: &SimDatabase,
+        cfg: &SimConfig,
+        rng: &mut ChaCha8Rng,
+    ) -> Action {
+        let analysis = self
+            .mcts
+            .analyze_with_evaluator(state, side, db, cfg, self.net.as_ref(), rng);
+        if analysis.actions.is_empty() {
+            return Action::GatherEnergy;
         }
         analysis.actions[0].0
     }

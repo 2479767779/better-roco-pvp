@@ -5,6 +5,7 @@ pub mod engine;
 pub mod ffi;
 pub mod math;
 pub mod mcts;
+pub mod nn;
 pub mod state;
 pub mod traits;
 

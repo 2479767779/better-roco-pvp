@@ -1,19 +1,34 @@
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
-use roco_sim::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
-use roco_sim::data::SimDatabase;
+use roco_sim::agents::{Agent, HeuristicAgent, NeuralAgent, RandomAgent, SearchAgent};
+use roco_sim::data::{resolve_data_dir, SimDatabase};
 use roco_sim::engine::{step, SimConfig};
-use roco_sim::mcts::ISMctsAgent;
+use roco_sim::mcts::{ISMctsAgent, NeuralMctsAgent};
+use roco_sim::nn::PolicyValueNet;
 use roco_sim::state::{BattleState, Side, TurnEvent, TurnPhase};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
-fn make_agent(kind: &str) -> Box<dyn Agent> {
+fn make_agent(kind: &str, net: Option<&Arc<PolicyValueNet>>) -> Box<dyn Agent> {
     match kind {
         "search" => Box::new(SearchAgent::default()),
         "mcts" => Box::new(ISMctsAgent::default()),
+        "neural" => {
+            let n = net.expect("--model / pvp_policy_value.json required for neural").clone();
+            Box::new(NeuralAgent::new(n, 0.0))
+        }
+        "neural_mcts" => {
+            let n = net
+                .expect("--model / pvp_policy_value.json required for neural_mcts")
+                .clone();
+            Box::new(NeuralMctsAgent::new(ISMctsAgent::default(), n))
+        }
         "heuristic" => Box::new(HeuristicAgent),
         "random" => Box::new(RandomAgent),
-        other => panic!("Unknown agent kind '{other}'. Use search | mcts | heuristic | random."),
+        other => panic!(
+            "Unknown agent kind '{other}'. Use search | mcts | neural | neural_mcts | heuristic | random."
+        ),
     }
 }
 
@@ -101,6 +116,7 @@ fn main() {
     let mut p2_kind = "heuristic".to_string();
     let mut seed: u64 = 42;
     let mut trace = false;
+    let mut model_path: Option<PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -125,6 +141,10 @@ fn main() {
                 i += 1;
                 seed = args[i].parse().expect("invalid --seed");
             }
+            "--model" => {
+                i += 1;
+                model_path = Some(PathBuf::from(&args[i]));
+            }
             "--trace" => {
                 trace = true;
             }
@@ -137,8 +157,23 @@ fn main() {
     let cfg = SimConfig::default();
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-    let mut a1 = make_agent(&p1_kind);
-    let mut a2 = make_agent(&p2_kind);
+    let needs_net = matches!(p1_kind.as_str(), "neural" | "neural_mcts")
+        || matches!(p2_kind.as_str(), "neural" | "neural_mcts");
+    let net = if needs_net {
+        let p = model_path.unwrap_or_else(|| {
+            resolve_data_dir()
+                .join("models")
+                .join("pvp_policy_value.json")
+        });
+        Some(Arc::new(
+            PolicyValueNet::from_file(&p).expect("Failed to load PolicyValueNet"),
+        ))
+    } else {
+        None
+    };
+
+    let mut a1 = make_agent(&p1_kind, net.as_ref());
+    let mut a2 = make_agent(&p2_kind, net.as_ref());
 
     let mut p1_wins = 0usize;
     let mut p2_wins = 0usize;
