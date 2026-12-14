@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -37,15 +37,179 @@ interface PetDetailResult {
 
 const NATURES = [
   "胆小（+速度 -物攻）",
-  "保守（+魔攻 -物攻）",
   "爽朗（+速度 -魔攻）",
+  "急躁（+速度 -物防）",
+  "天真（+速度 -魔防）",
+  "保守（+魔攻 -物攻）",
+  "稳重（+魔攻 -物防）",
+  "马虎（+魔攻 -魔防）",
+  "冷静（+魔攻 -速度）",
   "固执（+物攻 -魔攻）",
+  "孤僻（+物攻 -物防）",
+  "调皮（+物攻 -魔防）",
+  "勇敢（+物攻 -速度）",
   "大胆（+物防 -物攻）",
   "淘气（+物防 -魔攻）",
+  "无虑（+物防 -魔防）",
+  "悠闲（+物防 -速度）",
   "温和（+魔防 -物攻）",
+  "沉着（+魔防 -物攻）",
+  "温顺（+魔防 -物防）",
   "慎重（+魔防 -魔攻）",
+  "狂妄（+魔防 -速度）",
   "平衡",
 ];
+
+interface PetComboboxProps {
+  value: string;
+  options: string[];
+  onChange: (val: string) => void;
+  placeholder?: string;
+}
+
+function PetCombobox({ value, options, onChange, placeholder }: PetComboboxProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const { visible, totalMatched } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return { visible: options.slice(0, 80), totalMatched: options.length };
+    }
+    const prefixMatches: string[] = [];
+    const subMatches: string[] = [];
+    for (const name of options) {
+      const low = name.toLowerCase();
+      if (low.startsWith(q)) {
+        prefixMatches.push(name);
+      } else if (low.includes(q)) {
+        subMatches.push(name);
+      }
+    }
+    const all = [...prefixMatches, ...subMatches];
+    return { visible: all.slice(0, 80), totalMatched: all.length };
+  }, [options, query]);
+
+  function selectOption(name: string) {
+    onChange(name);
+    setOpen(false);
+    setQuery("");
+  }
+
+  return (
+    <div className="pet-combobox" ref={containerRef}>
+      <div className="pet-combobox-input-wrap">
+        <input
+          ref={inputRef}
+          className="input"
+          value={open ? query : value}
+          onFocus={() => {
+            setQuery("");
+            setOpen(true);
+          }}
+          onClick={() => {
+            if (!open) {
+              setQuery("");
+              setOpen(true);
+            }
+          }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && visible.length > 0) {
+              e.preventDefault();
+              selectOption(visible[0]);
+            } else if (e.key === "Escape") {
+              setOpen(false);
+              setQuery("");
+              inputRef.current?.blur();
+            }
+          }}
+          placeholder={open ? (value ? `当前: ${value}，输入关键词过滤...` : placeholder) : placeholder}
+        />
+        <div className="pet-combobox-actions">
+          {(query || value) && (
+            <button
+              type="button"
+              className="pet-combobox-btn"
+              title="清空搜索"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setQuery("");
+                setOpen(true);
+                inputRef.current?.focus();
+              }}
+            >
+              ×
+            </button>
+          )}
+          <button
+            type="button"
+            className="pet-combobox-btn"
+            title="展开/收起列表"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (open) {
+                setOpen(false);
+                setQuery("");
+              } else {
+                setQuery("");
+                setOpen(true);
+                inputRef.current?.focus();
+              }
+            }}
+          >
+            ▾
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div className="pet-combobox-menu">
+          {visible.length === 0 ? (
+            <div className="pet-combobox-empty">未找到匹配精灵</div>
+          ) : (
+            <>
+              {visible.map((name) => (
+                <div
+                  key={name}
+                  className={`pet-combobox-item ${name === value ? "active" : ""}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectOption(name);
+                  }}
+                >
+                  <span>{name}</span>
+                  {name === value && <span style={{ fontSize: 11 }}>当前</span>}
+                </div>
+              ))}
+              {totalMatched > 80 && (
+                <div className="pet-combobox-hint">
+                  共 {totalMatched} 只匹配（显示前 80 只，继续输入可精确筛选）
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const IV_KEYS: Array<{ key: string; label: string }> = [
   { key: "hp", label: "生命" },
@@ -643,11 +807,6 @@ export function App() {
             {teamSaveMsg && (
               <div style={{ color: "#4ade80", fontSize: 12, marginBottom: 8 }}>{teamSaveMsg}</div>
             )}
-            <datalist id="all-pet-names">
-              {knowledge?.pet_names.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
             <div className="grid-2">
               {userTeam.slots.map((slot, idx) => (
                 <div className="card" key={idx} style={{ background: "#121722" }}>
@@ -655,12 +814,11 @@ export function App() {
                     槽位 {idx + 1}
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <input
-                      className="input"
-                      list="all-pet-names"
+                    <PetCombobox
                       value={slot.pet_name}
-                      onChange={(e) => updateTeamSlot(idx, { pet_name: e.target.value })}
-                      placeholder="输入或选择精灵"
+                      options={knowledge?.pet_names ?? []}
+                      onChange={(val) => updateTeamSlot(idx, { pet_name: val })}
+                      placeholder="点击选择或输入关键词搜索精灵"
                     />
                     <select
                       className="input"
