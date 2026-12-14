@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   AbilityData,
   AnalysisPayload,
+  HudStatusPayload,
   MarkData,
   PetData,
   ReplaySummary,
@@ -264,10 +265,6 @@ export function App() {
       .then(setUserTeam)
       .catch(() => {});
 
-    invoke<string>("get_sample_image_data_url")
-      .then(setPreviewUrl)
-      .catch(() => {});
-
     refreshWindowStatus();
     refreshReplays();
 
@@ -277,8 +274,17 @@ export function App() {
         setTeamSubTab("live");
       }
     });
+    const unlistenStatus = listen<HudStatusPayload>("hud-status", (ev) => {
+      setLiveActive(ev.payload.active);
+      setWindowFound(
+        ev.payload.window_found
+          ? `已检测到游戏: ${ev.payload.window_title} (${ev.payload.width}x${ev.payload.height})`
+          : "未找到游戏窗口（将回退主屏）"
+      );
+    });
     return () => {
       unlisten.then((fn) => fn());
+      unlistenStatus.then((fn) => fn());
     };
   }, []);
 
@@ -336,19 +342,31 @@ export function App() {
     }
   }
 
-  async function handleToggleLive() {
+  async function handleStartStopAssistant() {
     setErrorMsg("");
     try {
       if (liveActive) {
-        await invoke("stop_live_capture");
+        const st = await invoke<HudStatusPayload>("stop_assistant");
         setLiveActive(false);
+        setHudVisible(false);
+        setWindowFound(
+          st.window_found
+            ? `已检测到游戏: ${st.window_title} (${st.width}x${st.height})`
+            : "未找到游戏窗口（将回退主屏）"
+        );
       } else {
-        await refreshWindowStatus();
-        await invoke("start_live_capture", {
+        setPreviewUrl("");
+        const st = await invoke<HudStatusPayload>("start_assistant", {
           intervalMs: 450,
           observedSkills: parseObserved(),
         });
         setLiveActive(true);
+        setHudVisible(true);
+        setWindowFound(
+          st.window_found
+            ? `已检测到游戏: ${st.window_title} (${st.width}x${st.height})`
+            : "未找到游戏窗口（将回退主屏）"
+        );
       }
     } catch (e) {
       setErrorMsg(String(e));
@@ -515,26 +533,31 @@ export function App() {
         </div>
 
         <div className="card">
-          <div className="card-title">窗口与采集控制</div>
+          <div className="card-title">BetterGI 式启动控制</div>
           <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 8 }}>{windowFound}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <button
               className={`btn ${liveActive ? "danger" : ""}`}
-              onClick={handleToggleLive}
+              style={{ padding: "11px 12px", fontSize: 13 }}
+              onClick={handleStartStopAssistant}
             >
-              {liveActive ? "停止实时识别" : "开始实时识别 (BitBlt)"}
+              {liveActive ? "⏹ 停止实时辅助" : "▶ 一键启动实时辅助（抓窗 + 透明 HUD）"}
             </button>
             <button
               className={`btn ${hudVisible ? "active-good" : "secondary"}`}
               onClick={handleToggleHud}
             >
-              {hudVisible ? "隐藏游戏透明叠层 HUD" : "开启游戏透明叠层 HUD"}
-            </button>
-            <button className="btn secondary" onClick={handleAnalyzeSample}>
-              加载实战示例图 (鸭吉吉)
+              {hudVisible ? "隐藏透明指示框 HUD" : "单独显示透明指示框 HUD"}
             </button>
             <button className="btn secondary" onClick={refreshWindowStatus}>
               重新扫描游戏窗口
+            </button>
+            <button
+              className="btn secondary"
+              style={{ fontSize: 11, color: "#94a3b8", padding: "6px 10px" }}
+              onClick={handleAnalyzeSample}
+            >
+              测试静态示例图 (鸭吉吉)
             </button>
           </div>
         </div>
@@ -612,33 +635,55 @@ export function App() {
         {tab === "battle" && (
           <>
             <div className="card">
-              <div className="card-title">
-                BetterGI 式透明叠层实时预览
+              <div className="card-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>
+                  {liveActive
+                    ? "🟢 实时视觉辅助运行中 · 透明指示框已贴合游戏客户区"
+                    : "BetterGI 式游戏透明指示框"}
+                </span>
                 {payload && (
-                  <span style={{ color: "#94a3b8", fontWeight: 400, marginLeft: 10 }}>
-                    {SCENE_LABELS[payload.state.scene] ?? payload.state.scene} · {payload.source_label} · 耗时 {payload.latency_ms} ms
+                  <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 12 }}>
+                    {SCENE_LABELS[payload.state.scene] ?? payload.state.scene} · 耗时 {payload.latency_ms} ms
                   </span>
                 )}
               </div>
-              <div className="preview-stage">
-                {previewUrl ? (
+              {previewUrl ? (
+                <div className="preview-stage">
                   <img src={previewUrl} alt="PVP 画面预览" />
-                ) : (
-                  <div style={{ padding: 40, color: "#64748b" }}>
-                    点击左侧“加载实战示例图”查看叠层效果
+                  {payload?.hud_badges.map((b) => (
+                    <div
+                      key={b.id}
+                      className={`hud-badge ${b.kind} ${b.accent}`}
+                      style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%` }}
+                    >
+                      <div className="hud-badge-title">{b.title}</div>
+                      <div className="hud-badge-detail">{b.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    background: "#0d121d",
+                    border: "1px dashed #334155",
+                    borderRadius: 10,
+                    padding: "16px 18px",
+                    fontSize: 13,
+                    lineHeight: 1.8,
+                    color: "#cbd5e1",
+                  }}
+                >
+                  <div>
+                    <b style={{ color: "#7dd3fc" }}>① 保持《洛克王国：世界》为窗口化 / 无边框窗口</b>（不要最小化）
                   </div>
-                )}
-                {payload?.hud_badges.map((b) => (
-                  <div
-                    key={b.id}
-                    className={`hud-badge ${b.kind} ${b.accent}`}
-                    style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%` }}
-                  >
-                    <div className="hud-badge-title">{b.title}</div>
-                    <div className="hud-badge-detail">{b.detail}</div>
+                  <div>
+                    <b style={{ color: "#7dd3fc" }}>② 点击左侧「▶ 一键启动实时辅助」</b>：游戏画面四角会出现蓝色透明锁定框 + 顶部状态栏（纯鼠标穿透，不影响点击游戏）
                   </div>
-                ))}
-              </div>
+                  <div>
+                    <b style={{ color: "#7dd3fc" }}>③ 进局选首发 / 对战回合</b>：自动识别 6 宠、技能卡、敌方防御 CD，并在游戏右上角透明浮窗实时显示胜率、斩杀线与出招建议
+                  </div>
+                </div>
+              )}
             </div>
 
             {payload && (

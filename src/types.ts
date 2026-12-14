@@ -246,6 +246,14 @@ export interface ReplaySummary {
   enemy_revealed_pets: string[];
 }
 
+export interface HudStatusPayload {
+  active: boolean;
+  window_found: boolean;
+  window_title: string;
+  width: number;
+  height: number;
+}
+
 export interface AnalysisPayload {
   state: BattleState;
   advice: BattleAdvice;

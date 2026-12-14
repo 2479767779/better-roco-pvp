@@ -8,10 +8,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowDisplayAffinity,
+    SM_CXSCREEN, SM_CYSCREEN, WDA_EXCLUDEFROMCAPTURE,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureRect {
     pub left: i32,
     pub top: i32,
@@ -31,8 +32,26 @@ pub fn load_image_rgb(path: &Path) -> Result<RgbImage, String> {
     Ok(img.to_rgb8())
 }
 
-const EXCLUDED_WINDOW_TERMS: [&str; 18] = [
+/// Excludes a window (by raw HWND integer value) from screen capture APIs like BitBlt,
+/// preventing our transparent HUD overlay from occluding OCR reads of the game underneath.
+pub fn exclude_hwnd_from_capture(hwnd_val: isize) {
+    if hwnd_val == 0 {
+        return;
+    }
+    unsafe {
+        let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    }
+}
+
+const EXCLUDED_WINDOW_TERMS: [&str; 24] = [
     "better roco",
+    "better-roco",
+    ".exe",
+    "\\src-tauri\\",
+    "world of luokewangguo",
+    "console",
+    "terminal",
     "chrome",
     "edge",
     "firefox",
@@ -55,7 +74,24 @@ const EXCLUDED_WINDOW_TERMS: [&str; 18] = [
 struct EnumState {
     keywords: Vec<String>,
     self_pid: u32,
+    best_score: i32,
     found: Option<DetectedWindow>,
+}
+
+fn title_match_priority(title_lower: &str, keywords: &[String]) -> i32 {
+    if title_lower.contains("洛克王国：世界") || title_lower.contains("洛克王国: 世界") {
+        return 100;
+    }
+    if title_lower.contains("洛克王国") {
+        return 80;
+    }
+    if keywords
+        .iter()
+        .any(|kw| title_lower.contains(&kw.to_lowercase()))
+    {
+        return 40;
+    }
+    0
 }
 
 unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -89,11 +125,8 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
 
-    if state
-        .keywords
-        .iter()
-        .any(|kw| title_lower.contains(&kw.to_lowercase()))
-    {
+    let score = title_match_priority(&title_lower, &state.keywords);
+    if score > state.best_score {
         let mut crect = RECT::default();
         let mut pt = POINT { x: 0, y: 0 };
         if GetClientRect(hwnd, &mut crect).is_ok()
@@ -101,6 +134,7 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             && crect.right >= 640
             && crect.bottom >= 360
         {
+            state.best_score = score;
             state.found = Some(DetectedWindow {
                 rect: CaptureRect {
                     left: pt.x,
@@ -110,7 +144,10 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
                 },
                 title: raw_title,
             });
-            return BOOL(0);
+            if score >= 100 {
+                return BOOL(0);
+            }
+            return BOOL(1);
         }
 
         let mut rect = RECT::default();
@@ -118,6 +155,7 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let w = rect.right - rect.left;
             let h = rect.bottom - rect.top;
             if w >= 640 && h >= 360 {
+                state.best_score = score;
                 state.found = Some(DetectedWindow {
                     rect: CaptureRect {
                         left: rect.left,
@@ -127,7 +165,9 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
                     },
                     title: raw_title,
                 });
-                return BOOL(0);
+                if score >= 100 {
+                    return BOOL(0);
+                }
             }
         }
     }
@@ -138,6 +178,7 @@ pub fn find_game_window(keywords: &[&str]) -> Option<DetectedWindow> {
     let mut state = EnumState {
         keywords: keywords.iter().map(|s| s.to_string()).collect(),
         self_pid: std::process::id(),
+        best_score: 0,
         found: None,
     };
     unsafe {
@@ -151,10 +192,11 @@ pub fn find_game_window_rect(keywords: &[&str]) -> Option<CaptureRect> {
     find_game_window(keywords).map(|w| w.rect)
 }
 
-pub fn capture_screen_rgb(keywords: &[&str]) -> Result<(RgbImage, Option<CaptureRect>, String), String> {
+pub fn capture_screen_with_window(
+    keywords: &[&str],
+) -> Result<(RgbImage, Option<DetectedWindow>, String), String> {
     let detected = find_game_window(keywords);
-    let game_rect = detected.as_ref().map(|w| w.rect);
-    let (rect, label) = if let Some(w) = detected {
+    let (rect, label) = if let Some(w) = &detected {
         let r = w.rect;
         (r, format!("游戏窗口: {} ({}x{})", w.title, r.width, r.height))
     } else {
@@ -169,7 +211,12 @@ pub fn capture_screen_rgb(keywords: &[&str]) -> Result<(RgbImage, Option<Capture
     };
 
     let img = capture_rect_bitblt(rect)?;
-    Ok((img, game_rect, label))
+    Ok((img, detected, label))
+}
+
+pub fn capture_screen_rgb(keywords: &[&str]) -> Result<(RgbImage, Option<CaptureRect>, String), String> {
+    let (img, detected, label) = capture_screen_with_window(keywords)?;
+    Ok((img, detected.map(|w| w.rect), label))
 }
 
 fn capture_rect_bitblt(rect: CaptureRect) -> Result<RgbImage, String> {

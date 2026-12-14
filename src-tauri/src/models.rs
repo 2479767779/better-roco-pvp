@@ -354,6 +354,15 @@ pub struct BattleAdvice {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HudStatusPayload {
+    pub active: bool,
+    pub window_found: bool,
+    pub window_title: String,
+    pub width: i32,
+    pub height: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisPayload {
     pub state: BattleState,

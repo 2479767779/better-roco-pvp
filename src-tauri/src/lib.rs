@@ -13,16 +13,16 @@ pub mod vision;
 mod tests;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use dispatcher::{align_hud_to_rect, spawn_live_loop, AppEngine};
+use dispatcher::{align_hud_to_rect, build_hud_status, spawn_live_loop, AppEngine, GAME_KEYWORDS};
 use knowledge::{resolve_project_root, KnowledgeBase};
 use memory::MatchMemory;
-use models::{AnalysisPayload, PetData, SkillData, TeamPetBuild, UserTeamConfig};
+use models::{AnalysisPayload, HudStatusPayload, PetData, SkillData, TeamPetBuild, UserTeamConfig};
 use sim_bridge::SimRuntime;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
-use vision::capture::{find_game_window, find_game_window_rect, load_image_rgb};
+use vision::capture::{find_game_window, load_image_rgb};
 use vision::parser::BattleScreenParser;
 
 struct ManagedEngine(Arc<AppEngine>);
@@ -283,15 +283,81 @@ fn stop_live_capture(engine: State<'_, ManagedEngine>) -> bool {
 }
 
 #[tauri::command]
+fn start_assistant(
+    app: AppHandle,
+    engine: State<'_, ManagedEngine>,
+    interval_ms: Option<u64>,
+    observed_skills: Option<Vec<String>>,
+) -> Result<HudStatusPayload, String> {
+    if let Some(obs) = observed_skills {
+        if let Ok(mut g) = engine.0.observed_skills.lock() {
+            *g = obs;
+        }
+    }
+    let detected = find_game_window(&GAME_KEYWORDS);
+    let status = build_hud_status(true, detected.as_ref());
+    if let Ok(mut g) = engine.0.hud_status.lock() {
+        *g = status.clone();
+    }
+    if let Some(hud) = app.get_webview_window("hud") {
+        align_hud_to_rect(&app, detected.as_ref().map(|d| d.rect));
+        let _ = hud.show();
+    }
+    let _ = app.emit("hud-status", &status);
+    if let Some(last) = engine.0.last_payload.lock().ok().and_then(|g| g.clone()) {
+        let _ = app.emit("battle-update", &last);
+    }
+    spawn_live_loop(app, engine.0.clone(), interval_ms.unwrap_or(450));
+    Ok(status)
+}
+
+#[tauri::command]
+fn stop_assistant(app: AppHandle, engine: State<'_, ManagedEngine>) -> HudStatusPayload {
+    engine.0.live_running.store(false, Ordering::SeqCst);
+    let mut status = engine
+        .0
+        .hud_status
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    status.active = false;
+    if let Ok(mut g) = engine.0.hud_status.lock() {
+        *g = status.clone();
+    }
+    if let Some(hud) = app.get_webview_window("hud") {
+        let _ = hud.hide();
+    }
+    let _ = app.emit("hud-status", &status);
+    status
+}
+
+#[tauri::command]
+fn get_hud_state(engine: State<'_, ManagedEngine>) -> (HudStatusPayload, Option<AnalysisPayload>) {
+    let status = engine
+        .0
+        .hud_status
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let payload = engine.0.last_payload.lock().ok().and_then(|g| g.clone());
+    (status, payload)
+}
+
+#[tauri::command]
 fn set_hud_visible(app: AppHandle, engine: State<'_, ManagedEngine>, visible: bool) -> Result<(), String> {
     let Some(hud) = app.get_webview_window("hud") else {
         return Err("HUD window not found".to_string());
     };
     if visible {
-        let rect = find_game_window_rect(&["洛克王国", "Roco"]);
-        align_hud_to_rect(&app, rect);
-        let _ = hud.set_ignore_cursor_events(true);
+        let detected = find_game_window(&GAME_KEYWORDS);
+        align_hud_to_rect(&app, detected.as_ref().map(|d| d.rect));
+        let active = engine.0.live_running.load(Ordering::SeqCst);
+        let status = build_hud_status(active, detected.as_ref());
+        if let Ok(mut g) = engine.0.hud_status.lock() {
+            *g = status.clone();
+        }
         hud.show().map_err(|e| e.to_string())?;
+        let _ = app.emit("hud-status", &status);
         if let Some(last) = engine.0.last_payload.lock().ok().and_then(|g| g.clone()) {
             let _ = app.emit("battle-update", &last);
         }
@@ -499,6 +565,7 @@ pub fn run() {
         user_team: Mutex::new(user_team),
         match_memory: Mutex::new(MatchMemory::default()),
         last_payload: Mutex::new(None),
+        hud_status: Mutex::new(HudStatusPayload::default()),
         live_running: Arc::new(AtomicBool::new(false)),
     });
 
@@ -515,6 +582,9 @@ pub fn run() {
             analyze_sample_image,
             analyze_image_file,
             set_observed_enemy_skills,
+            start_assistant,
+            stop_assistant,
+            get_hud_state,
             start_live_capture,
             stop_live_capture,
             set_hud_visible,

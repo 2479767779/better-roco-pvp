@@ -1,9 +1,11 @@
 use crate::advisor::TacticalAdvisor;
 use crate::knowledge::KnowledgeBase;
 use crate::memory::MatchMemory;
-use crate::models::{AnalysisPayload, UserTeamConfig};
+use crate::models::{AnalysisPayload, HudStatusPayload, UserTeamConfig};
 use crate::sim_bridge::SimRuntime;
-use crate::vision::capture::{capture_screen_rgb, CaptureRect};
+use crate::vision::capture::{
+    capture_screen_with_window, exclude_hwnd_from_capture, CaptureRect, DetectedWindow,
+};
 use crate::vision::parser::BattleScreenParser;
 use crate::vision::stability::FrameStabilityGate;
 use std::sync::{
@@ -13,7 +15,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
-const GAME_KEYWORDS: [&str; 2] = ["洛克王国", "Roco"];
+pub const GAME_KEYWORDS: [&str; 2] = ["洛克王国", "Roco"];
 
 pub struct AppEngine {
     pub kb: KnowledgeBase,
@@ -24,6 +26,7 @@ pub struct AppEngine {
     pub user_team: Mutex<UserTeamConfig>,
     pub match_memory: Mutex<MatchMemory>,
     pub last_payload: Mutex<Option<AnalysisPayload>>,
+    pub hud_status: Mutex<HudStatusPayload>,
     pub live_running: Arc<AtomicBool>,
 }
 
@@ -105,10 +108,34 @@ impl AppEngine {
     }
 }
 
+pub fn build_hud_status(active: bool, detected: Option<&DetectedWindow>) -> HudStatusPayload {
+    match detected {
+        Some(w) => HudStatusPayload {
+            active,
+            window_found: true,
+            window_title: w.title.clone(),
+            width: w.rect.width,
+            height: w.rect.height,
+        },
+        None => HudStatusPayload {
+            active,
+            window_found: false,
+            window_title: "主屏幕回退模式".to_string(),
+            width: 0,
+            height: 0,
+        },
+    }
+}
+
 pub fn align_hud_to_rect(app: &AppHandle, rect: Option<CaptureRect>) {
     let Some(hud) = app.get_webview_window("hud") else {
         return;
     };
+    if let Ok(h) = hud.hwnd() {
+        exclude_hwnd_from_capture(h.0 as isize);
+    }
+    let _ = hud.set_ignore_cursor_events(true);
+    let _ = hud.set_always_on_top(true);
     if let Some(r) = rect {
         let _ = hud.set_position(PhysicalPosition::new(r.left, r.top));
         let _ = hud.set_size(PhysicalSize::new(r.width.max(640) as u32, r.height.max(360) as u32));
@@ -123,16 +150,30 @@ pub fn spawn_live_loop(app: AppHandle, engine: Arc<AppEngine>, interval_ms: u64)
     tauri::async_runtime::spawn(async move {
         let mut gate = FrameStabilityGate::new(1.8);
         let tick = Duration::from_millis(interval_ms.max(200));
+        let mut last_rect: Option<CaptureRect> = None;
+        let mut last_found: Option<bool> = None;
 
         while running.load(Ordering::SeqCst) {
             let eng = engine.clone();
             let res = tokio::task::spawn_blocking(move || {
-                capture_screen_rgb(&GAME_KEYWORDS).map(|(img, rect, label)| (img, rect, label, eng))
+                capture_screen_with_window(&GAME_KEYWORDS)
+                    .map(|(img, detected, label)| (img, detected, label, eng))
             })
             .await;
 
-            if let Ok(Ok((img, rect, label, eng))) = res {
-                align_hud_to_rect(&app, rect);
+            if let Ok(Ok((img, detected, label, eng))) = res {
+                let rect = detected.as_ref().map(|d| d.rect);
+                let found_now = detected.is_some();
+                if rect != last_rect || last_found != Some(found_now) {
+                    last_rect = rect;
+                    last_found = Some(found_now);
+                    align_hud_to_rect(&app, rect);
+                    let status = build_hud_status(true, detected.as_ref());
+                    if let Ok(mut g) = eng.hud_status.lock() {
+                        *g = status.clone();
+                    }
+                    let _ = app.emit("hud-status", &status);
+                }
                 if gate.should_process(&img) {
                     let payload = tokio::task::spawn_blocking(move || {
                         eng.analyze_rgb(&img, label, None)
