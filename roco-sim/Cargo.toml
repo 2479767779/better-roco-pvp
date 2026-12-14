@@ -8,6 +8,7 @@ license = "MIT"
 [lib]
 name = "roco_sim"
 path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "arena"

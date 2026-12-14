@@ -1,6 +1,8 @@
 use crate::data::{SimDatabase, TeamSlotSpec};
 use crate::effects::{MacroCategory, NegativeMark, PositiveMark, Weather};
-use crate::math::{compute_stats, CombatStats, PVP_LEVEL};
+use crate::math::{
+    calculate_hit_damage, compute_stats, type_multiplier, CombatStats, ResistRule, PVP_LEVEL,
+};
 use crate::traits::{compile_traits, TraitEffect};
 use serde::{Deserialize, Serialize};
 
@@ -528,16 +530,66 @@ impl BattleState {
         let my_active = my_team.active_pet();
         let opp_active = opp_team.active_pet();
 
+        let opp_species = &db.pets[opp_active.species_id];
+        let opp_est_stats = compute_stats(&opp_species.base_stats, PVP_LEVEL, "平衡", &[]);
+
         let my_skills = (0..4)
             .map(|slot| {
                 my_active.skills.get(slot).map(|&sid| {
                     let sk = &db.skills[sid];
+                    let t_mult = type_multiplier(
+                        &db.type_chart,
+                        &sk.skill_type,
+                        &opp_species.types,
+                        ResistRule::Multiplicative,
+                    );
+                    let est_dmg_pct = if sk.macro_cat == MacroCategory::Attack {
+                        let pwr = sk.power.unwrap_or(60) + my_active.skill_perm_power_bonus[slot];
+                        let is_phys = sk.category == "物理";
+                        let a_s = if is_phys {
+                            my_active.stats.atk
+                        } else {
+                            my_active.stats.matk
+                        } as f64;
+                        let d_s = if is_phys {
+                            opp_est_stats.def
+                        } else {
+                            opp_est_stats.mdef
+                        } as f64;
+                        let dmg = calculate_hit_damage(
+                            a_s,
+                            d_s,
+                            pwr,
+                            &my_active.types,
+                            &sk.skill_type,
+                            &opp_species.types,
+                            &db.type_chart,
+                            ResistRule::Multiplicative,
+                            1.0,
+                            self.weather,
+                            1.0,
+                            0.0,
+                            sk.base_hits
+                                + if sk.is_combo_skill {
+                                    my_active.combo_bonus
+                                } else {
+                                    0
+                                },
+                            1.0,
+                            PVP_LEVEL,
+                        );
+                        (dmg as f64 / opp_est_stats.hp.max(1) as f64) * 100.0
+                    } else {
+                        0.0
+                    };
                     ObservedSkill {
                         skill_id: sid,
                         name: sk.name.clone(),
                         cost: self.effective_skill_cost(side, slot, db),
                         macro_cat: sk.macro_cat,
                         power: sk.power.unwrap_or(0) + my_active.skill_perm_power_bonus[slot],
+                        type_mult: t_mult as f32,
+                        est_dmg_pct: est_dmg_pct as f32,
                     }
                 })
             })
@@ -560,14 +612,42 @@ impl BattleState {
             .pets
             .iter()
             .enumerate()
-            .map(|(i, p)| ObservedBenchPet {
-                slot: i,
-                species_id: p.species_id,
-                name: p.name.clone(),
-                alive: p.alive,
-                hp_pct: p.hp_pct(),
-                energy: p.energy,
-                is_active: i == my_team.active,
+            .map(|(i, p)| {
+                let off_m = p
+                    .types
+                    .iter()
+                    .map(|t| {
+                        type_multiplier(
+                            &db.type_chart,
+                            t,
+                            &opp_species.types,
+                            ResistRule::Multiplicative,
+                        )
+                    })
+                    .fold(0.0_f64, f64::max);
+                let def_m = opp_species
+                    .types
+                    .iter()
+                    .map(|t| {
+                        type_multiplier(
+                            &db.type_chart,
+                            t,
+                            &p.types,
+                            ResistRule::Multiplicative,
+                        )
+                    })
+                    .fold(0.0_f64, f64::max);
+                ObservedBenchPet {
+                    slot: i,
+                    species_id: p.species_id,
+                    name: p.name.clone(),
+                    alive: p.alive,
+                    hp_pct: p.hp_pct(),
+                    energy: p.energy,
+                    is_active: i == my_team.active,
+                    off_mult: off_m as f32,
+                    def_mult: def_m as f32,
+                }
             })
             .collect();
 
@@ -584,8 +664,38 @@ impl BattleState {
                 hp_pct: p.hp_pct(),
                 energy: p.energy,
                 is_active: i == opp_team.active,
+                off_mult: 1.0,
+                def_mult: 1.0,
             })
             .collect();
+
+        let my_off_mult = my_active
+            .types
+            .iter()
+            .map(|t| {
+                type_multiplier(
+                    &db.type_chart,
+                    t,
+                    &opp_species.types,
+                    ResistRule::Multiplicative,
+                )
+            })
+            .fold(0.0_f64, f64::max) as f32;
+        let opp_off_mult = opp_species
+            .types
+            .iter()
+            .map(|t| {
+                type_multiplier(
+                    &db.type_chart,
+                    t,
+                    &my_active.types,
+                    ResistRule::Multiplicative,
+                )
+            })
+            .fold(0.0_f64, f64::max) as f32;
+        let my_spd = self.effective_speed(side);
+        let speed_diff_norm = ((my_spd - opp_est_stats.spd) as f32 / 200.0).clamp(-1.5, 1.5);
+        let combo_bonus_norm = (my_active.combo_bonus as f32 / 5.0).clamp(0.0, 2.0);
 
         Observation {
             perspective: side,
@@ -620,6 +730,10 @@ impl BattleState {
             opp_debuffs: opp_active.debuffs.clone(),
             opp_stages: opp_active.stages.clone(),
             legal_actions: self.legal_actions(side, db),
+            my_off_mult,
+            opp_off_mult,
+            speed_diff_norm,
+            combo_bonus_norm,
         }
     }
 }
@@ -631,6 +745,8 @@ pub struct ObservedSkill {
     pub cost: i32,
     pub macro_cat: MacroCategory,
     pub power: i32,
+    pub type_mult: f32,
+    pub est_dmg_pct: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -642,9 +758,11 @@ pub struct ObservedBenchPet {
     pub hp_pct: f64,
     pub energy: i32,
     pub is_active: bool,
+    pub off_mult: f32,
+    pub def_mult: f32,
 }
 
-pub const OBS_DIM: usize = 74;
+pub const OBS_DIM: usize = 98;
 
 #[derive(Debug, Clone)]
 pub struct Observation {
@@ -680,6 +798,10 @@ pub struct Observation {
     pub opp_debuffs: PetDebuffs,
     pub opp_stages: StatStages,
     pub legal_actions: [bool; NUM_ACTIONS],
+    pub my_off_mult: f32,
+    pub opp_off_mult: f32,
+    pub speed_diff_norm: f32,
+    pub combo_bonus_norm: f32,
 }
 
 impl Observation {
@@ -785,6 +907,30 @@ impl Observation {
         v.push((self.my_marks.neg_stacks(NegativeMark::Thorns) as f32 / 3.0).clamp(0.0, 2.0));
         v.push((self.opp_marks.neg_stacks(NegativeMark::Thorns) as f32 / 3.0).clamp(0.0, 2.0));
         v.push((self.my_active_species as f32 / 1000.0).clamp(0.0, 1.0));
+
+        // 8. Tactical matchup features (+24) -> total 98
+        for slot in 0..4 {
+            if let Some(Some(sk)) = self.my_skills.get(slot) {
+                v.push((sk.type_mult / 3.0).clamp(0.0, 1.5));
+                v.push((sk.est_dmg_pct / 100.0).clamp(0.0, 2.0));
+            } else {
+                v.push(0.0);
+                v.push(0.0);
+            }
+        }
+        for i in 0..6 {
+            if let Some(p) = self.my_bench.get(i) {
+                v.push((p.off_mult / 3.0).clamp(0.0, 1.5));
+                v.push((p.def_mult / 3.0).clamp(0.0, 1.5));
+            } else {
+                v.push(0.0);
+                v.push(0.0);
+            }
+        }
+        v.push((self.my_off_mult / 3.0).clamp(0.0, 1.5));
+        v.push((self.opp_off_mult / 3.0).clamp(0.0, 1.5));
+        v.push(self.speed_diff_norm);
+        v.push(self.combo_bonus_norm);
 
         debug_assert_eq!(v.len(), OBS_DIM);
         v
