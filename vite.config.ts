@@ -9,7 +9,14 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     watch: {
-      ignored: ["**/src-tauri/**", "**/legacy-python/**"]
+      ignored: [
+        "**/src-tauri/**",
+        "**/legacy-python/**",
+        "**/rl-studio/**",
+        "**/data/**",
+        "**/roco-sim/**",
+        "**/rl/**"
+      ]
     }
   },
   build: {

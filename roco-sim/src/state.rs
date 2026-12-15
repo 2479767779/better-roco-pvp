@@ -402,14 +402,95 @@ fn build_team_state(db: &SimDatabase, specs: &[TeamSlotSpec]) -> Result<TeamStat
     })
 }
 
+fn apply_team_magic(
+    db: &SimDatabase,
+    specs: &[TeamSlotSpec],
+    team: &mut TeamState,
+    magic: &str,
+) {
+    let boss_idx = team
+        .pets
+        .iter()
+        .position(|p| SimDatabase::can_use_evolution_power(&p.name));
+
+    if magic.trim() == "进化之力" {
+        if let Some(idx) = boss_idx {
+            team.has_boss_bloodline = true;
+            team.wish_uses_left = 0;
+
+            let boss_name_opt = SimDatabase::boss_evolved_form_name(&team.pets[idx].name);
+            let boss_species_opt = boss_name_opt
+                .and_then(|bn| db.pet_id(bn).or_else(|| {
+                    if bn == "迷嶂布莱克" {
+                        db.pet_id("迷障布莱克")
+                    } else {
+                        None
+                    }
+                }))
+                .map(|id| &db.pets[id])
+                .filter(|sp| !SimDatabase::is_placeholder_stats(&sp.base_stats));
+
+            let pet = &mut team.pets[idx];
+            let old_total = pet.stats.hp + pet.stats.atk + pet.stats.matk + pet.stats.def + pet.stats.mdef + pet.stats.spd;
+            if let Some(boss_sp) = boss_species_opt {
+                let nat = specs.get(idx).map(|s| s.nature.as_str()).unwrap_or("平衡");
+                let empty_ivs: Vec<String> = Vec::new();
+                let ivs = specs.get(idx).map(|s| &s.ivs).unwrap_or(&empty_ivs);
+                let boss_stats = compute_stats(&boss_sp.base_stats, PVP_LEVEL, nat, ivs);
+                pet.stats.hp = pet.stats.hp.max(boss_stats.hp);
+                pet.stats.atk = pet.stats.atk.max(boss_stats.atk);
+                pet.stats.matk = pet.stats.matk.max(boss_stats.matk);
+                pet.stats.def = pet.stats.def.max(boss_stats.def);
+                pet.stats.mdef = pet.stats.mdef.max(boss_stats.mdef);
+                pet.stats.spd = pet.stats.spd.max(boss_stats.spd);
+                let new_total = pet.stats.hp + pet.stats.atk + pet.stats.matk + pet.stats.def + pet.stats.mdef + pet.stats.spd;
+                if new_total * 100 < old_total * 105 {
+                    pet.stats.hp = (pet.stats.hp * 110) / 100;
+                    pet.stats.atk = (pet.stats.atk * 108) / 100;
+                    pet.stats.matk = (pet.stats.matk * 108) / 100;
+                }
+                for tr in compile_traits(&boss_sp.traits) {
+                    if !pet.trait_effects.contains(&tr) {
+                        pet.trait_effects.push(tr);
+                    }
+                }
+            } else {
+                pet.stats.hp = (pet.stats.hp * 112) / 100;
+                pet.stats.atk = (pet.stats.atk * 110) / 100;
+                pet.stats.matk = (pet.stats.matk * 110) / 100;
+                pet.stats.def = (pet.stats.def * 108) / 100;
+                pet.stats.mdef = (pet.stats.mdef * 108) / 100;
+            }
+            pet.max_hp = pet.stats.hp;
+            pet.hp = pet.max_hp;
+            return;
+        }
+    }
+
+    team.has_boss_bloodline = false;
+    team.wish_uses_left = 2;
+}
+
 impl BattleState {
     pub fn new(
         db: &SimDatabase,
         team1: &[TeamSlotSpec],
         team2: &[TeamSlotSpec],
     ) -> Result<Self, String> {
-        let t1 = build_team_state(db, team1)?;
-        let t2 = build_team_state(db, team2)?;
+        Self::new_with_magic(db, team1, team2, "愿力强化", "愿力强化")
+    }
+
+    pub fn new_with_magic(
+        db: &SimDatabase,
+        team1: &[TeamSlotSpec],
+        team2: &[TeamSlotSpec],
+        p1_magic: &str,
+        p2_magic: &str,
+    ) -> Result<Self, String> {
+        let mut t1 = build_team_state(db, team1)?;
+        let mut t2 = build_team_state(db, team2)?;
+        apply_team_magic(db, team1, &mut t1, p1_magic);
+        apply_team_magic(db, team2, &mut t2, p2_magic);
         let m1 = t1.pets.len() as u8;
         let m2 = t2.pets.len() as u8;
         Ok(Self {

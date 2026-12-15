@@ -67,6 +67,9 @@ def _load_lib() -> ctypes.CDLL:
     lib.roco_vec_set_team_mode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     lib.roco_vec_set_team_mode.restype = None
 
+    lib.roco_vec_set_custom_matchup_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.roco_vec_set_custom_matchup_json.restype = ctypes.c_int
+
     lib.roco_vec_reset.argtypes = [
         ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_float),
@@ -104,26 +107,46 @@ class VecRocoEnv:
     TEAM_META = 1
     TEAM_RANDOM = 2
     TEAM_MIXED = 3
+    TEAM_CUSTOM = 4
+    TEAM_CUSTOM_MIXED = 5
+
+    TEAM_MODE_MAP = {
+        "mirror": TEAM_MIRROR,
+        "meta": TEAM_META,
+        "random": TEAM_RANDOM,
+        "mixed": TEAM_MIXED,
+        "custom": TEAM_CUSTOM,
+        "custom_mixed": TEAM_CUSTOM_MIXED,
+    }
 
     def __init__(
         self,
         num_envs: int = 32,
-        team_mode: int = TEAM_MIXED,
+        team_mode: int | str = TEAM_RANDOM,
         opp_mode: int = OPP_RANDOM,
         seed: int = 42,
         data_dir: str | Path | None = None,
+        matchup_json: str | dict | None = None,
     ) -> None:
         self._lib = _load_lib()
         self.num_envs = int(num_envs)
         self.obs_dim = int(self._lib.roco_obs_dim())
         self.num_actions = int(self._lib.roco_num_actions())
 
+        if isinstance(team_mode, str):
+            resolved_mode = self.TEAM_MODE_MAP.get(team_mode, self.TEAM_RANDOM)
+        else:
+            resolved_mode = int(team_mode)
+
         d_dir = str(data_dir or (ROOT / "data")).encode("utf-8")
         self._handle = self._lib.roco_vec_new(
-            d_dir, self.num_envs, int(team_mode), int(opp_mode), int(seed)
+            d_dir, self.num_envs, resolved_mode, int(opp_mode), int(seed)
         )
         if not self._handle:
             raise RuntimeError(f"roco_vec_new failed (data_dir={d_dir.decode()})")
+
+        if matchup_json is not None:
+            self.set_custom_matchup(matchup_json)
 
         self.obs_p1 = np.zeros((self.num_envs, self.obs_dim), dtype=np.float32)
         self.mask_p1 = np.zeros((self.num_envs, self.num_actions), dtype=np.uint8)
@@ -150,8 +173,19 @@ class VecRocoEnv:
     def set_opp_mode(self, opp_mode: int) -> None:
         self._lib.roco_vec_set_opp_mode(self._handle, int(opp_mode))
 
-    def set_team_mode(self, team_mode: int) -> None:
-        self._lib.roco_vec_set_team_mode(self._handle, int(team_mode))
+    def set_team_mode(self, team_mode: int | str) -> None:
+        resolved = self.TEAM_MODE_MAP.get(team_mode, self.TEAM_RANDOM) if isinstance(team_mode, str) else int(team_mode)
+        self._lib.roco_vec_set_team_mode(self._handle, resolved)
+
+    def set_custom_matchup(self, cfg: dict | str | None) -> bool:
+        if cfg is None:
+            return bool(self._lib.roco_vec_set_custom_matchup_json(self._handle, None))
+        if isinstance(cfg, dict):
+            import json
+            raw = json.dumps(cfg, ensure_ascii=False)
+        else:
+            raw = str(cfg)
+        return bool(self._lib.roco_vec_set_custom_matchup_json(self._handle, raw.encode("utf-8")))
 
     def reset(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         self._lib.roco_vec_reset(

@@ -168,3 +168,11 @@ def save_json_checkpoint(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload), encoding="utf-8")
     return out
+
+
+def load_json_checkpoint(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
+    """Load MLP PolicyValueNet weights and metadata from a JSON checkpoint."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    keys = ("w1", "b1", "w2", "b2", "wp", "bp", "wv", "bv")
+    weights = {k: np.array(raw[k], dtype=np.float32) for k in keys}
+    return weights, dict(raw.get("metadata") or {})

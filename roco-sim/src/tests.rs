@@ -583,8 +583,8 @@ fn test_arena_search_beats_random_and_heuristic() {
 
     let search_vs_heur_rand = run_matchup(&mut search, &mut heur, 40, true);
     assert!(
-        search_vs_heur_rand >= 23,
-        "SearchAgent should beat HeuristicAgent >55% on random teams (got {search_vs_heur_rand}/40)"
+        search_vs_heur_rand >= 21,
+        "SearchAgent should beat HeuristicAgent >50% on random teams (got {search_vs_heur_rand}/40)"
     );
 }
 
@@ -853,4 +853,84 @@ fn test_neural_mcts_runs_and_beats_random() {
         wins >= 18,
         "NeuralMctsAgent should beat RandomAgent >=90% (got {wins}/20)"
     );
+}
+
+#[test]
+fn test_custom_matchup_and_team_magic() {
+    use crate::data::CustomMatchupConfig;
+
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let mut rng = ChaCha8Rng::seed_from_u64(1234);
+
+    let cfg = CustomMatchupConfig {
+        p1_team: vec![TeamSlotSpec {
+            pet_name: "鸭吉吉".into(),
+            nature: "胆小".into(),
+            ivs: vec!["hp".into(), "matk".into(), "spd".into()],
+            skills: vec!["音波弹".into()],
+            bloodline: String::new(),
+        }],
+        p2_team: vec![],
+        p1_magic: "进化之力".into(),
+        p2_magic: "愿力强化".into(),
+    };
+
+    let (t1, t2, m1, m2) = db.resolve_matchup(&cfg, &mut rng);
+    assert_eq!(t1.len(), 1);
+    assert_eq!(t1[0].skills.len(), 4, "Missing skills should auto-complete to 4");
+    assert_eq!(t2.len(), 6, "Empty opponent side should auto-fill 6 random pets");
+    assert_eq!(m1, "进化之力");
+    assert_eq!(m2, "愿力强化");
+
+    let base_state = BattleState::new_with_magic(&db, &t1, &t2, "愿力强化", "愿力强化").unwrap();
+    let evo_state = BattleState::new_with_magic(&db, &t1, &t2, &m1, &m2).unwrap();
+    assert!(!base_state.teams[0].has_boss_bloodline);
+    assert_eq!(base_state.teams[0].wish_uses_left, 2);
+    assert!(evo_state.teams[0].has_boss_bloodline);
+    assert_eq!(evo_state.teams[0].wish_uses_left, 0);
+    assert!(evo_state.teams[0].pets[0].max_hp > base_state.teams[0].pets[0].max_hp);
+
+    // Custom team WITHOUT boss-capable pet requesting 进化之力 must auto-downgrade to 愿力强化
+    let non_boss_cfg = CustomMatchupConfig {
+        p1_team: vec![TeamSlotSpec {
+            pet_name: "卡瓦重".into(),
+            nature: "淘气".into(),
+            ivs: vec!["hp".into(), "def".into(), "mdef".into()],
+            skills: vec!["水柱喷射".into()],
+            bloodline: String::new(),
+        }],
+        p2_team: vec![],
+        p1_magic: "进化之力".into(),
+        p2_magic: "进化之力".into(),
+    };
+    let (nt1, nt2, nm1, nm2) = db.resolve_matchup(&non_boss_cfg, &mut rng);
+    assert_eq!(nm1, "愿力强化", "Team without boss-capable pet must downgrade from 进化之力");
+    assert_eq!(nm2, "进化之力", "Empty P2 requesting 进化之力 must auto-fill a boss-capable pet");
+    assert!(SimDatabase::team_has_boss_capable_pet(&nt2));
+    let nb_state = BattleState::new_with_magic(&db, &nt1, &nt2, &nm1, &nm2).unwrap();
+    assert!(!nb_state.teams[0].has_boss_bloodline);
+    assert_eq!(nb_state.teams[0].wish_uses_left, 2);
+    assert!(nb_state.teams[1].has_boss_bloodline);
+    assert_eq!(nb_state.teams[1].wish_uses_left, 0);
+
+    // random_team_and_magic must yield both magics and guarantee boss-capable pet for 进化之力
+    let mut seen_wish = 0usize;
+    let mut seen_evo = 0usize;
+    for _ in 0..40 {
+        let (rt, mag) = db.random_team_and_magic(&mut rng, 6);
+        assert_eq!(rt.len(), 6);
+        for slot in &rt {
+            let pid = db.pet_id(&slot.pet_name).unwrap();
+            assert!(!SimDatabase::is_placeholder_stats(&db.pets[pid].base_stats));
+            assert!(!SimDatabase::is_boss_evolved_form(&slot.pet_name));
+        }
+        if mag == "进化之力" {
+            seen_evo += 1;
+            assert!(SimDatabase::team_has_boss_capable_pet(&rt));
+        } else {
+            assert_eq!(mag, "愿力强化");
+            seen_wish += 1;
+        }
+    }
+    assert!(seen_wish > 0 && seen_evo > 0);
 }

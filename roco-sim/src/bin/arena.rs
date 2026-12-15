@@ -1,14 +1,40 @@
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use roco_sim::agents::{Agent, HeuristicAgent, NeuralAgent, RandomAgent, SearchAgent};
-use roco_sim::data::{resolve_data_dir, SimDatabase};
+use roco_sim::data::{resolve_data_dir, CustomMatchupConfig, SimDatabase, TeamSlotSpec};
 use roco_sim::engine::{step, SimConfig};
 use roco_sim::mcts::{ISMctsAgent, NeuralMctsAgent};
 use roco_sim::nn::PolicyValueNet;
-use roco_sim::state::{BattleState, Side, TurnEvent, TurnPhase};
+use roco_sim::state::{Action, BattleState, Side, TurnEvent, TurnPhase, NUM_ACTIONS};
+use serde::Serialize;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+
+struct PendingExpStep {
+    obs: Vec<f32>,
+    mask: [u8; NUM_ACTIONS],
+    act: usize,
+    side: Side,
+    turn: u32,
+}
+
+#[derive(Serialize)]
+struct ExpLine<'a> {
+    obs: Vec<f32>,
+    mask: Vec<u8>,
+    act: usize,
+    outcome: f32,
+    side: &'static str,
+    actor: &'a str,
+    opp: &'a str,
+    mode: &'a str,
+    turn: u32,
+    source: &'a str,
+    match_id: String,
+}
 
 fn make_agent(kind: &str, net: Option<&Arc<PolicyValueNet>>) -> Box<dyn Agent> {
     match kind {
@@ -74,7 +100,7 @@ fn format_event(ev: &TurnEvent) -> String {
             skill_type,
             countered,
         } => {
-            let c = if *countered { " [COUNTER 2.5x!]" } else { "" };
+            let c = if *countered { " [COUNTER +150%!]" } else { "" };
             format!("[{}] {pet_name} used WishImpact({skill_type}){c}", side.label())
         }
         TurnEvent::Damage {
@@ -108,6 +134,22 @@ fn format_event(ev: &TurnEvent) -> String {
     }
 }
 
+fn format_lineup(team: &[TeamSlotSpec], magic: &str) -> String {
+    let mut marked_boss = false;
+    team.iter()
+        .map(|s| {
+            let tag = if magic == "进化之力" && !marked_boss && SimDatabase::can_use_evolution_power(&s.pet_name) {
+                marked_boss = true;
+                "★首领"
+            } else {
+                ""
+            };
+            format!("{}{}({})[{}]", s.pet_name, tag, s.nature, s.skills.join("/"))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut games: usize = 100;
@@ -117,6 +159,9 @@ fn main() {
     let mut seed: u64 = 42;
     let mut trace = false;
     let mut model_path: Option<PathBuf> = None;
+    let mut matchup_path: Option<PathBuf> = None;
+    let mut record_exp_path: Option<PathBuf> = None;
+    let mut record_source = "arena".to_string();
 
     let mut i = 1;
     while i < args.len() {
@@ -145,6 +190,18 @@ fn main() {
                 i += 1;
                 model_path = Some(PathBuf::from(&args[i]));
             }
+            "--matchup" => {
+                i += 1;
+                matchup_path = Some(PathBuf::from(&args[i]));
+            }
+            "--record-exp" => {
+                i += 1;
+                record_exp_path = Some(PathBuf::from(&args[i]));
+            }
+            "--record-source" => {
+                i += 1;
+                record_source = args[i].clone();
+            }
             "--trace" => {
                 trace = true;
             }
@@ -152,6 +209,13 @@ fn main() {
         }
         i += 1;
     }
+
+    let custom_matchup: Option<CustomMatchupConfig> = matchup_path.map(|p| {
+        let raw = std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("Failed to read --matchup {}: {e}", p.display()));
+        serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("Invalid --matchup JSON {}: {e}", p.display()))
+    });
 
     let db = SimDatabase::load_default().expect("Failed to load simulation database");
     let cfg = SimConfig::default();
@@ -180,20 +244,48 @@ fn main() {
     let mut draws = 0usize;
     let mut total_turns = 0u64;
     let mut total_steps = 0u64;
+    let mut recorded_exp_steps = 0usize;
 
     let t0 = Instant::now();
     for g in 0..games {
-        let (t1, t2) = if mode == "random" {
-            (db.random_valid_team(&mut rng, 6), db.random_valid_team(&mut rng, 6))
+        let use_custom = mode == "custom" || (mode == "custom_mixed" && g % 4 == 0);
+        let (t1, t2, m1, m2) = if use_custom {
+            if let Some(ref cfg) = custom_matchup {
+                db.resolve_matchup(cfg, &mut rng)
+            } else {
+                let (t1, m1) = db.random_team_and_magic(&mut rng, 6);
+                let (t2, m2) = db.random_team_and_magic(&mut rng, 6);
+                (t1, t2, m1, m2)
+            }
+        } else if mode == "random" || mode == "custom_mixed" {
+            let (t1, m1) = db.random_team_and_magic(&mut rng, 6);
+            let (t2, m2) = db.random_team_and_magic(&mut rng, 6);
+            (t1, t2, m1, m2)
         } else if mode == "mirror" {
-            (db.default_meta_team_a(), db.default_meta_team_a())
+            (
+                db.default_meta_team_a(),
+                db.default_meta_team_a(),
+                "愿力强化".to_string(),
+                "愿力强化".to_string(),
+            )
         } else if g % 2 == 0 {
-            (db.default_meta_team_a(), db.default_meta_team_b())
+            (
+                db.default_meta_team_a(),
+                db.default_meta_team_b(),
+                "愿力强化".to_string(),
+                "愿力强化".to_string(),
+            )
         } else {
-            (db.default_meta_team_b(), db.default_meta_team_a())
+            (
+                db.default_meta_team_b(),
+                db.default_meta_team_a(),
+                "愿力强化".to_string(),
+                "愿力强化".to_string(),
+            )
         };
 
-        let mut state = BattleState::new(&db, &t1, &t2).expect("Failed to initialize match");
+        let mut state = BattleState::new_with_magic(&db, &t1, &t2, &m1, &m2)
+            .expect("Failed to initialize match");
         let show_trace = trace && g == 0;
         if show_trace {
             println!(
@@ -201,8 +293,11 @@ fn main() {
                 a1.name(),
                 a2.name()
             );
+            println!("P1 Lineup [{m1}]: {}", format_lineup(&t1, &m1));
+            println!("P2 Lineup [{m2}]: {}", format_lineup(&t2, &m2));
         }
 
+        let mut pending_exp: Vec<PendingExpStep> = Vec::new();
         let mut safety_iters = 0usize;
         while !matches!(state.phase, TurnPhase::Finished { .. }) {
             safety_iters += 1;
@@ -211,6 +306,48 @@ fn main() {
             }
             let act1 = a1.select_action(&state, Side::P1, &db, &cfg, &mut rng);
             let act2 = a2.select_action(&state, Side::P2, &db, &cfg, &mut rng);
+
+            if record_exp_path.is_some() {
+                if !matches!(act1, Action::NoOp) {
+                    let obs1 = state.observe(Side::P1, &db);
+                    let mut mask = [0u8; NUM_ACTIONS];
+                    for (k, &ok) in obs1.legal_actions.iter().enumerate() {
+                        mask[k] = if ok { 1 } else { 0 };
+                    }
+                    let feat: Vec<f32> = obs1
+                        .to_feature_vec()
+                        .into_iter()
+                        .map(|x| (x * 10000.0).round() / 10000.0)
+                        .collect();
+                    pending_exp.push(PendingExpStep {
+                        obs: feat,
+                        mask,
+                        act: act1.to_index(),
+                        side: Side::P1,
+                        turn: state.turn + 1,
+                    });
+                }
+                if !matches!(act2, Action::NoOp) {
+                    let obs2 = state.observe(Side::P2, &db);
+                    let mut mask = [0u8; NUM_ACTIONS];
+                    for (k, &ok) in obs2.legal_actions.iter().enumerate() {
+                        mask[k] = if ok { 1 } else { 0 };
+                    }
+                    let feat: Vec<f32> = obs2
+                        .to_feature_vec()
+                        .into_iter()
+                        .map(|x| (x * 10000.0).round() / 10000.0)
+                        .collect();
+                    pending_exp.push(PendingExpStep {
+                        obs: feat,
+                        mask,
+                        act: act2.to_index(),
+                        side: Side::P2,
+                        turn: state.turn + 1,
+                    });
+                }
+            }
+
             let res = step(&mut state, act1, act2, &db, &cfg, &mut rng);
             total_steps += 1;
             if show_trace {
@@ -224,14 +361,56 @@ fn main() {
         }
 
         total_turns += state.turn as u64;
-        match state.phase {
-            TurnPhase::Finished {
-                winner: Some(Side::P1),
-            } => p1_wins += 1,
-            TurnPhase::Finished {
-                winner: Some(Side::P2),
-            } => p2_wins += 1,
-            _ => draws += 1,
+        let match_winner = match state.phase {
+            TurnPhase::Finished { winner } => winner,
+            _ => None,
+        };
+        match match_winner {
+            Some(Side::P1) => p1_wins += 1,
+            Some(Side::P2) => p2_wins += 1,
+            None => draws += 1,
+        }
+
+        if let Some(ref exp_path) = record_exp_path {
+            if !pending_exp.is_empty() {
+                if let Some(parent) = exp_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let mut f = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(exp_path)
+                    .unwrap_or_else(|e| panic!("Failed to open --record-exp {}: {e}", exp_path.display()));
+                let mid = format!("m{seed}_{g}");
+                for st in pending_exp {
+                    let outcome = match match_winner {
+                        Some(w) if w == st.side => 1.0,
+                        Some(_) => -1.0,
+                        None => 0.0,
+                    };
+                    let (actor_name, opp_name) = match st.side {
+                        Side::P1 => (a1.name(), a2.name()),
+                        Side::P2 => (a2.name(), a1.name()),
+                    };
+                    let row = ExpLine {
+                        obs: st.obs,
+                        mask: st.mask.to_vec(),
+                        act: st.act,
+                        outcome,
+                        side: st.side.label(),
+                        actor: actor_name,
+                        opp: opp_name,
+                        mode: &mode,
+                        turn: st.turn,
+                        source: &record_source,
+                        match_id: mid.clone(),
+                    };
+                    if let Ok(line) = serde_json::to_string(&row) {
+                        let _ = writeln!(f, "{line}");
+                        recorded_exp_steps += 1;
+                    }
+                }
+            }
         }
     }
 
@@ -247,6 +426,9 @@ fn main() {
     println!("P2 [{}] : {p2_wins} wins ({p2_wr:.1}%)", a2.name());
     println!("Draws   : {draws}");
     println!("Avg turns: {avg_turns:.2} | Total steps: {total_steps}");
+    if record_exp_path.is_some() {
+        println!("RecordedExpSteps: {recorded_exp_steps}");
+    }
     println!(
         "Elapsed : {elapsed:.3}s | {:.1} games/s | {:.1} steps/s",
         games as f64 / elapsed,

@@ -15,3 +15,9 @@ samples/debug_*.jpg
 samples/debug_*.png
 .pytest_cache/
 *.egg-info/
+data/models/checkpoints/
+data/models/match_experience.jsonl
+data/models/experience_matches.json
+data/models/custom_matchup.json
+data/models/studio_teams.json
+data/models/.tmp_*
