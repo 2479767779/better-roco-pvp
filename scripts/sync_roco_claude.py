@@ -1,21 +1,75 @@
-"""Sync real base stats, abilities, and learnsets from MIT roco-claude into data/roco_world.db.
+"""Sync real base stats, abilities, skills, and learnsets from MIT roco-claude into data/roco_world.db.
 
 Usage:
   python scripts/sync_roco_claude.py
-  python scripts/sync_roco_claude.py --local-json path/to/pokemon.json
+  python scripts/sync_roco_claude.py --local-dir path/to/raw
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
+import re
 import sqlite3
+import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "roco_world.db"
-REMOTE_URL = "https://zyx20180209.github.io/roco-claude/data/raw/pokemon.json"
+DEFAULT_TYPE_CHART = ROOT / "data" / "type_chart.json"
+DEFAULT_SUMMARY = ROOT / "data" / "models" / "db_sync_summary.json"
+POKEMON_URL = "https://zyx20180209.github.io/roco-claude/data/raw/pokemon.json"
+SKILLS_URL = "https://zyx20180209.github.io/roco-claude/data/raw/skills.json"
+
+TYPE_ALIASES = {
+    "地面": "地",
+    "土": "地",
+    "幽灵": "幽",
+    "恶魔": "恶",
+    "格斗": "武",
+    "飞行": "翼",
+    "超能": "萌",
+    "机械系": "机械",
+    "普通系": "普通",
+}
+
+CATEGORY_MAP = {
+    "物攻": "物理",
+    "物理": "物理",
+    "物理攻击": "物理",
+    "魔攻": "魔法",
+    "魔法": "魔法",
+    "魔法攻击": "魔法",
+    "防御": "防御",
+    "状态": "状态",
+    "变化": "状态",
+    "辅助": "状态",
+}
+
+
+def norm_name(s: str) -> str:
+    return re.sub(r"[（()）\s·•\-_]", "", (s or "").strip())
+
+
+def base_form_name(s: str) -> str:
+    return re.split(r"[（(]", (s or "").strip(), maxsplit=1)[0].strip()
+
+
+def normalize_type(raw: str, valid_types: set[str]) -> str:
+    s = (raw or "").strip()
+    if s in valid_types:
+        return s
+    if s in TYPE_ALIASES:
+        return TYPE_ALIASES[s]
+    if s.endswith("系") and s[:-1] in valid_types:
+        return s[:-1]
+    return s or "普通"
+
+
+def normalize_category(raw: str) -> str:
+    return CATEGORY_MAP.get((raw or "").strip(), "状态")
 
 
 def parse_stat(val: object, fallback: int) -> int:
@@ -24,6 +78,16 @@ def parse_stat(val: object, fallback: int) -> int:
         return v if v > 0 else fallback
     except (ValueError, TypeError):
         return fallback
+
+
+def parse_opt_int(val: object) -> int | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s in ("—", "-", "--"):
+        return None
+    m = re.search(r"-?\d+", s)
+    return int(m.group(0)) if m else None
 
 
 def parse_ability(raw: str) -> tuple[str, str] | None:
@@ -41,10 +105,61 @@ def parse_ability(raw: str) -> tuple[str, str] | None:
     return (name, desc) if name else None
 
 
+def fetch_json_with_retry(url: str, max_retries: int = 4) -> object | None:
+    delays = [2.0, 3.0, 5.0, 6.0]
+    for attempt in range(max_retries):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "Accept": "application/json",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            print(f"Fetch attempt {attempt + 1}/{max_retries} failed for {url}: {exc}")
+            if attempt + 1 < max_retries:
+                time.sleep(delays[attempt])
+    return None
+
+
+def write_summary(cur: sqlite3.Cursor, summary_path: Path) -> dict:
+    total_pets = cur.execute("SELECT COUNT(*) FROM pets").fetchone()[0]
+    placeholder_pets = cur.execute(
+        "SELECT COUNT(*) FROM pets WHERE hp=105 AND atk=95 AND matk=95 AND def=85 AND mdef=85 AND spd=95"
+    ).fetchone()[0]
+    real_stats_pets = total_pets - placeholder_pets
+    total_skills = cur.execute("SELECT COUNT(*) FROM skills").fetchone()[0]
+    total_learnsets = cur.execute("SELECT COUNT(*) FROM pet_skills").fetchone()[0]
+    learnset_pets = cur.execute("SELECT COUNT(DISTINCT pet_name) FROM pet_skills").fetchone()[0]
+    total_abilities = cur.execute("SELECT COUNT(*) FROM abilities").fetchone()[0]
+    by_source = dict(cur.execute("SELECT source, COUNT(*) FROM pets GROUP BY source").fetchall())
+    skills_by_source = dict(cur.execute("SELECT source, COUNT(*) FROM skills GROUP BY source").fetchall())
+
+    summary = {
+        "total_pets": total_pets,
+        "real_stats_pets": real_stats_pets,
+        "placeholder_pets": placeholder_pets,
+        "total_skills": total_skills,
+        "total_learnsets": total_learnsets,
+        "learnset_pets": learnset_pets,
+        "total_abilities": total_abilities,
+        "by_source": by_source,
+        "skills_by_source": skills_by_source,
+        "synced_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync roco-claude pokemon.json into roco_world.db")
+    parser = argparse.ArgumentParser(description="Sync roco-claude pokemon.json & skills.json into roco_world.db")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to roco_world.db")
-    parser.add_argument("--local-json", help="Optional local pokemon.json path instead of fetching URL")
+    parser.add_argument("--local-dir", help="Optional local folder with pokemon.json and skills.json")
+    parser.add_argument("--summary-out", default=str(DEFAULT_SUMMARY), help="Output summary JSON path")
     args = parser.parse_args()
 
     db_path = Path(args.db)
@@ -52,43 +167,89 @@ def main() -> int:
         print(f"ERROR: Database not found: {db_path}")
         return 1
 
-    if args.local_json:
-        p = Path(args.local_json)
-        if not p.exists():
-            print(f"ERROR: Local JSON not found: {p}")
-            return 1
-        pokemon_list = json.loads(p.read_text(encoding="utf-8"))
-    else:
-        try:
-            req = urllib.request.Request(REMOTE_URL, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                pokemon_list = json.loads(resp.read().decode("utf-8"))
-        except Exception as exc:
-            print(f"WARNING: Could not fetch {REMOTE_URL}: {exc}")
-            print("Leaving existing data/roco_world.db untouched.")
-            return 0
+    valid_types: set[str] = set()
+    if DEFAULT_TYPE_CHART.exists():
+        tc = json.loads(DEFAULT_TYPE_CHART.read_text(encoding="utf-8"))
+        valid_types = set(tc.get("types") or [])
 
-    by_name: dict[str, dict] = {}
-    for entry in pokemon_list:
-        for key in (entry.get("display_name"), entry.get("base_name")):
-            if key:
-                k = str(key).strip()
-                if k and k not in by_name:
-                    by_name[k] = entry
+    if args.local_dir:
+        ld = Path(args.local_dir)
+        p_file = ld / "pokemon.json"
+        s_file = ld / "skills.json"
+        pokemon_list = json.loads(p_file.read_text(encoding="utf-8")) if p_file.exists() else None
+        skills_list = json.loads(s_file.read_text(encoding="utf-8")) if s_file.exists() else None
+    else:
+        pokemon_list = fetch_json_with_retry(POKEMON_URL)
+        skills_list = fetch_json_with_retry(SKILLS_URL)
 
     conn = sqlite3.connect(str(db_path))
     cur = conn.cursor()
 
+    if pokemon_list is None and skills_list is None:
+        print("WARNING: Remote sources unreachable; writing local DB summary without changes.")
+        summary = write_summary(cur, Path(args.summary_out))
+        conn.close()
+        print("DB Summary:", json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    # Build lookup maps from roco-claude pokemon.json
+    by_exact: dict[str, dict] = {}
+    by_norm: dict[str, dict] = {}
+    by_base_norm: dict[str, dict] = {}
+    for entry in (pokemon_list or []):
+        dname = (entry.get("display_name") or "").strip()
+        bname = (entry.get("base_name") or "").strip()
+        fname = (entry.get("form_name") or "").strip()
+        for cand in (dname, f"{bname}{fname}".strip(), bname):
+            if not cand:
+                continue
+            by_exact.setdefault(cand, entry)
+            by_norm.setdefault(norm_name(cand), entry)
+        if bname:
+            by_base_norm.setdefault(norm_name(bname), entry)
+
+    # 1. Insert missing skills from skills.json
+    added_skills = 0
+    for sk in (skills_list or []):
+        sname = (sk.get("name") or "").strip()
+        if not sname:
+            continue
+        t_norm = normalize_type(sk.get("attribute") or "普通", valid_types)
+        cat_norm = normalize_category(sk.get("category") or "状态")
+        cost_val = parse_opt_int(sk.get("energy_consumption"))
+        cost = cost_val if cost_val is not None else 0
+        pwr = parse_opt_int(sk.get("power"))
+        if pwr is not None and pwr <= 0:
+            pwr = None
+        desc = (sk.get("description") or "").strip()
+        sid = f"rc_sk_{sk.get('id') or sname}"
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO skills
+              (id, name, aliases_json, skill_type, category, cost, power, priority, hits, tags_json, effect_summary, source)
+            VALUES (?, ?, '[]', ?, ?, ?, ?, 0, 1, '[]', ?, 'roco_claude')
+            """,
+            (sid, sname, t_norm, cat_norm, cost, pwr, desc),
+        )
+        added_skills += cur.rowcount
+
     known_skills = {r[0] for r in cur.execute("SELECT name FROM skills").fetchall()}
+
+    # 2. Enrich bwiki_s5 placeholder pets with real stats & abilities
     bwiki_rows = cur.execute(
         "SELECT name, hp, atk, matk, def, mdef, spd, traits_json, notes FROM pets WHERE source = 'bwiki_s5'"
     ).fetchall()
 
     updated_pets = 0
     for name, hp, atk, matk, df, mdef, spd, traits_json, notes in bwiki_rows:
-        matched = by_name.get(name)
+        matched = (
+            by_exact.get(name)
+            or by_norm.get(norm_name(name))
+            or by_base_norm.get(norm_name(base_form_name(name)))
+        )
         if not matched:
             continue
+
         st = matched.get("stats") or {}
         new_hp = parse_stat(st.get("hp"), hp)
         new_atk = parse_stat(st.get("attack"), atk)
@@ -136,11 +297,19 @@ def main() -> int:
         )
         updated_pets += 1
 
-    # Also enrich missing pet_skills learnsets non-destructively (INSERT OR IGNORE)
-    all_db_pets = {r[0] for r in cur.execute("SELECT name FROM pets").fetchall()}
+    # 3. Enrich pet_skills learnsets from both pokemon.json and skills.json
+    all_db_pets = cur.execute("SELECT name FROM pets").fetchall()
+    db_by_norm: dict[str, list[str]] = {}
+    for (pname,) in all_db_pets:
+        db_by_norm.setdefault(norm_name(pname), []).append(pname)
+
     added_links = 0
-    for pname in all_db_pets:
-        matched = by_name.get(pname)
+    for (pname,) in all_db_pets:
+        matched = (
+            by_exact.get(pname)
+            or by_norm.get(norm_name(pname))
+            or by_base_norm.get(norm_name(base_form_name(pname)))
+        )
         if not matched:
             continue
         sk_obj = matched.get("skills") or {}
@@ -155,9 +324,33 @@ def main() -> int:
                 )
                 added_links += cur.rowcount
 
+    for sk in (skills_list or []):
+        sname = (sk.get("name") or "").strip()
+        if sname not in known_skills:
+            continue
+        for learner in (sk.get("learners") or []):
+            lname = (learner.get("name") or "").strip()
+            if not lname:
+                continue
+            targets = db_by_norm.get(norm_name(lname)) or db_by_norm.get(
+                norm_name(base_form_name(lname)), []
+            )
+            for pname in targets:
+                cur.execute(
+                    "INSERT OR IGNORE INTO pet_skills (pet_name, skill_name, learn_source) VALUES (?, ?, ?)",
+                    (pname, sname, "roco_claude"),
+                )
+                added_links += cur.rowcount
+
     conn.commit()
+    summary = write_summary(cur, Path(args.summary_out))
     conn.close()
-    print(f"Synced roco-claude: updated {updated_pets} bwiki_s5 pets, added {added_links} learnset links.")
+
+    print(
+        f"Synced roco-claude: updated {updated_pets} bwiki_s5 pets, "
+        f"added {added_skills} skills, added {added_links} learnset links."
+    )
+    print("DB Summary:", json.dumps(summary, ensure_ascii=False))
     return 0
 
 

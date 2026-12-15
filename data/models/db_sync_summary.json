@@ -1,0 +1,23 @@
+{
+  "total_pets": 706,
+  "real_stats_pets": 532,
+  "placeholder_pets": 174,
+  "total_skills": 640,
+  "total_learnsets": 26926,
+  "learnset_pets": 555,
+  "total_abilities": 190,
+  "by_source": {
+    "bwiki_s5": 174,
+    "bwiki_s5+nrc": 443,
+    "bwiki_s5+roco_claude": 51,
+    "curated": 12,
+    "nrc_ai": 26
+  },
+  "skills_by_source": {
+    "bwiki_s5": 601,
+    "curated": 16,
+    "nrc_ai": 20,
+    "roco_claude": 3
+  },
+  "synced_at": "2026-12-15 09:11:13"
+}
