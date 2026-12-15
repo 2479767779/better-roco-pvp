@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { RlDashboard } from "./RlDashboard";
 import type {
   AbilityData,
   AnalysisPayload,
@@ -63,8 +64,13 @@ const SCENE_LABELS: Record<string, string> = {
   BattleAnimation: "出招动画/播报期（自动记牌中）",
 };
 
+const isTauri =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 export function App() {
-  const [tab, setTab] = useState<"battle" | "team" | "dex">("battle");
+  const [tab, setTab] = useState<"battle" | "team" | "dex" | "rl">(
+    isTauri ? "battle" : "rl"
+  );
   const [payload, setPayload] = useState<AnalysisPayload | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [liveActive, setLiveActive] = useState(false);
@@ -87,6 +93,10 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
+    if (!isTauri) {
+      setWindowFound("浏览器预览模式（可查看 AI 自博弈训练看板）");
+      return;
+    }
     invoke<KnowledgeSummary>("get_knowledge_summary")
       .then((res) => {
         setKnowledge(res);
@@ -398,6 +408,12 @@ export function App() {
             onClick={() => setTab("dex")}
           >
             全量图鉴 &amp; 星陨公式
+          </button>
+          <button
+            className={`tab-btn ${tab === "rl" ? "active" : ""}`}
+            onClick={() => setTab("rl")}
+          >
+            AI 自博弈训练
           </button>
         </div>
 
@@ -800,6 +816,8 @@ export function App() {
             </div>
           </>
         )}
+
+        {tab === "rl" && <RlDashboard />}
       </main>
     </div>
   );

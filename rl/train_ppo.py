@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import json
 import time
 from pathlib import Path
 import numpy as np
@@ -129,6 +131,37 @@ def evaluate_vs(
     return (wins / max(total, 1)), total
 
 
+def count_params(w: dict[str, np.ndarray]) -> int:
+    return int(sum(v.size for v in w.values()))
+
+
+def write_telemetry(
+    history_path: Path,
+    public_path: Path,
+    meta: dict,
+    history: list[dict],
+) -> None:
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    history_path.write_text(
+        json.dumps({"meta": meta, "history": history}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    existing: dict = {}
+    if public_path.exists():
+        try:
+            existing = json.loads(public_path.read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    existing["meta"] = meta
+    existing["history"] = history
+    public_path.parent.mkdir(parents=True, exist_ok=True)
+    public_path.write_text(
+        json.dumps(existing, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def train(args: argparse.Namespace) -> None:
     rng = np.random.default_rng(args.seed)
     env = VecRocoEnv(
@@ -143,6 +176,15 @@ def train(args: argparse.Namespace) -> None:
     snapshot_pool: list[dict[str, np.ndarray]] = [{k: v.copy() for k, v in weights.items()}]
     best_weights = {k: v.copy() for k, v in weights.items()}
     best_score = -1.0
+    best_vs_rand = 0.0
+    best_vs_heur = 0.0
+    history: list[dict] = []
+    param_count = count_params(weights)
+
+    history_path = Path(args.history_out)
+    public_path = Path(args.public_out)
+    json_path = ROOT / "data" / "models" / "pvp_policy_value.json"
+    onnx_path = ROOT / "data" / "models" / "pvp_policy_value.onnx"
 
     obs1, mask1, obs2, mask2 = env.reset()
     n_envs = args.envs
@@ -155,6 +197,31 @@ def train(args: argparse.Namespace) -> None:
 
     t_start = time.perf_counter()
     total_env_steps = 0
+
+    def build_meta(status: str, upd_done: int, elapsed: float) -> dict:
+        return {
+            "status": status,
+            "updated_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "updates_completed": upd_done,
+            "total_updates": args.updates,
+            "envs": args.envs,
+            "rollout_steps": args.rollout_steps,
+            "lr": args.lr,
+            "obs_dim": env.obs_dim,
+            "hidden": args.hidden,
+            "num_actions": env.num_actions,
+            "param_count": param_count,
+            "best_score": round(float(best_score), 4),
+            "best_vs_random": round(float(best_vs_rand), 4),
+            "best_vs_heuristic": round(float(best_vs_heur), 4),
+            "total_env_steps": int(total_env_steps),
+            "elapsed_sec": round(float(elapsed), 2),
+            "steps_per_sec": round(float(total_env_steps / max(elapsed, 1e-6)), 1),
+            "onnx_bytes": onnx_path.stat().st_size if onnx_path.exists() else 0,
+            "json_bytes": json_path.stat().st_size if json_path.exists() else 0,
+        }
+
+    write_telemetry(history_path, public_path, build_meta("running", 0, 0.0), history)
 
     for upd in range(1, args.updates + 1):
         frac = upd / args.updates
@@ -315,18 +382,35 @@ def train(args: argparse.Namespace) -> None:
             wr_heur, n_heur = evaluate_vs(weights, VecRocoEnv.OPP_HEURISTIC, seed=args.seed + 202)
             combo_score = 0.30 * wr_rand + 0.70 * wr_heur
             elapsed = time.perf_counter() - t_start
+            sps = total_env_steps / max(elapsed, 1e-6)
             print(
                 f"[Upd {upd:3d}/{args.updates} | {stage_name:9s}] "
                 f"vsRand={wr_rand*100:5.1f}%({n_rand}) vsHeur={wr_heur*100:5.1f}%({n_heur}) "
-                f"vLoss={last_vloss:.3f} ent={last_ent:.3f} ({total_env_steps/elapsed:.0f} steps/s)"
+                f"vLoss={last_vloss:.3f} ent={last_ent:.3f} ({sps:.0f} steps/s)",
+                flush=True,
             )
+            best_vs_rand = max(best_vs_rand, float(wr_rand))
+            best_vs_heur = max(best_vs_heur, float(wr_heur))
             if combo_score >= best_score:
                 best_score = combo_score
                 best_weights = {k: v.copy() for k, v in weights.items()}
+            history.append(
+                {
+                    "update": upd,
+                    "stage": stage_name,
+                    "total_steps": int(total_env_steps),
+                    "vs_random_wr": round(float(wr_rand), 4),
+                    "vs_random_games": int(n_rand),
+                    "vs_heuristic_wr": round(float(wr_heur), 4),
+                    "vs_heuristic_games": int(n_heur),
+                    "value_loss": round(float(last_vloss), 4),
+                    "entropy": round(float(last_ent), 4),
+                    "steps_per_sec": round(float(sps), 1),
+                }
+            )
+            write_telemetry(history_path, public_path, build_meta("running", upd, elapsed), history)
 
     env.close()
-    json_path = ROOT / "data" / "models" / "pvp_policy_value.json"
-    onnx_path = ROOT / "data" / "models" / "pvp_policy_value.onnx"
     save_json_checkpoint(
         best_weights,
         json_path,
@@ -337,7 +421,14 @@ def train(args: argparse.Namespace) -> None:
         },
     )
     export_mlp_onnx(best_weights, onnx_path)
-    print(f"Saved best model -> {json_path} & {onnx_path} (best_score={best_score:.3f})")
+    elapsed_final = time.perf_counter() - t_start
+    write_telemetry(
+        history_path,
+        public_path,
+        build_meta("completed", args.updates, elapsed_final),
+        history,
+    )
+    print(f"Saved best model -> {json_path} & {onnx_path} (best_score={best_score:.3f})", flush=True)
 
 
 def main() -> None:
@@ -351,6 +442,8 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=4e-4)
     p.add_argument("--eval-interval", type=int, default=15)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--history-out", default=str(ROOT / "data" / "models" / "training_history.json"))
+    p.add_argument("--public-out", default=str(ROOT / "public" / "rl_dashboard_data.json"))
     args = p.parse_args()
     train(args)
 

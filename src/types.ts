@@ -203,3 +203,94 @@ export interface AnalysisPayload {
   source_label: string;
   latency_ms: number;
 }
+
+export interface RlTrainingMeta {
+  status: string;
+  updated_at: string;
+  updates_completed: number;
+  total_updates: number;
+  envs: number;
+  rollout_steps: number;
+  lr: number;
+  obs_dim: number;
+  hidden: number;
+  num_actions: number;
+  param_count: number;
+  best_score: number;
+  best_vs_random: number;
+  best_vs_heuristic: number;
+  total_env_steps: number;
+  elapsed_sec: number;
+  steps_per_sec: number;
+  onnx_bytes: number;
+  json_bytes: number;
+}
+
+export interface RlHistoryPoint {
+  update: number;
+  stage: string;
+  total_steps: number;
+  vs_random_wr: number;
+  vs_random_games: number;
+  vs_heuristic_wr: number;
+  vs_heuristic_games: number;
+  value_loss: number;
+  entropy: number;
+  steps_per_sec: number;
+}
+
+export interface ArenaBenchmarkItem {
+  p1_kind: string;
+  p2_kind: string;
+  p1_name: string;
+  p2_name: string;
+  mode: string;
+  games: number;
+  p1_wins: number;
+  p1_winrate: number;
+  p2_wins: number;
+  draws: number;
+  avg_turns: number;
+  steps_per_sec: number;
+}
+
+export interface BattleTraceTurn {
+  turn: number;
+  events: string[];
+}
+
+export interface BattleTraceRecord {
+  title: string;
+  p1_name: string;
+  p2_name: string;
+  mode: string;
+  winner: string;
+  total_turns: number;
+  turns: BattleTraceTurn[];
+}
+
+export interface DbSyncStats {
+  total_pets: number;
+  real_stats_pets: number;
+  placeholder_pets: number;
+  total_skills: number;
+  total_learnsets: number;
+  learnset_pets: number;
+  total_abilities: number;
+  by_source?: Record<string, number>;
+  synced_at?: string;
+}
+
+export interface RlDashboardData {
+  meta: RlTrainingMeta;
+  history: RlHistoryPoint[];
+  db_stats?: DbSyncStats;
+  arena_benchmarks: ArenaBenchmarkItem[];
+  traces: BattleTraceRecord[];
+  generated_at?: string;
+  server?: {
+    running: boolean;
+    pid: number | null;
+    logs: string[];
+  };
+}

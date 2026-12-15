@@ -17,6 +17,12 @@ python rl/train_ppo.py --envs 32 --updates 120 --rollout-steps 64 --seed 42
 
 # 4. 在 Rust 竞技场中评测神经网络策略与 Neural IS-MCTS
 cargo run --manifest-path roco-sim/Cargo.toml --release --bin arena -- --games 50 --mode random --p1 neural_mcts --p2 heuristic
+
+# 5. 生成前端展示数据并打开 AI 自博弈训练可视化看板
+python rl/export_dashboard_data.py
+npm run dev
+# （可选）启动实时训练控制服务，支持在浏览器中直接触发/停止训练并实时刷新曲线
+python rl/dashboard_server.py
 ```
 
 ## 模型产物
