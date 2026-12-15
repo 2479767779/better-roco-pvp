@@ -56,18 +56,27 @@ fn spawn_match(
         }
     }
 
-    let (t1, t2) = match effective_mode {
-        0 => (db.default_meta_team_a(), db.default_meta_team_a()),
+    match effective_mode {
+        0 => {
+            let t1 = db.default_meta_team_a();
+            let t2 = db.default_meta_team_a();
+            BattleState::new(db, &t1, &t2).expect("Failed to create BattleState in FFI")
+        }
         1 => {
-            if ep_idx % 2 == 0 {
+            let (t1, t2) = if ep_idx % 2 == 0 {
                 (db.default_meta_team_a(), db.default_meta_team_b())
             } else {
                 (db.default_meta_team_b(), db.default_meta_team_a())
-            }
+            };
+            BattleState::new(db, &t1, &t2).expect("Failed to create BattleState in FFI")
         }
-        _ => (db.random_valid_team(rng, 6), db.random_valid_team(rng, 6)),
-    };
-    BattleState::new(db, &t1, &t2).expect("Failed to create BattleState in FFI")
+        _ => {
+            let (t1, m1) = db.random_team_and_magic(rng, 6);
+            let (t2, m2) = db.random_team_and_magic(rng, 6);
+            BattleState::new_with_magic(db, &t1, &t2, &m1, &m2)
+                .expect("Failed to create random BattleState in FFI")
+        }
+    }
 }
 
 fn write_obs_and_mask(

@@ -292,11 +292,14 @@ export function TraceReplayViewer({ traces }: { traces: BattleTraceRecord[] }) {
 
   const safeTraceIdx = traces.length > 0 ? Math.min(traceIdx, traces.length - 1) : 0;
   const trace = traces[safeTraceIdx] ?? null;
+  const traceKey = trace
+    ? `${trace.title}|${trace.winner}|${trace.total_turns}|${(trace.p1_lineup || []).join(",")}`
+    : "";
 
   useEffect(() => {
     setTurnIdx(0);
     setAutoPlay(false);
-  }, [safeTraceIdx, traces]);
+  }, [safeTraceIdx, traceKey]);
 
   useEffect(() => {
     if (!autoPlay || !trace || trace.turns.length === 0) return;

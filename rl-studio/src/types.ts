@@ -9,6 +9,9 @@ export interface CatalogPet {
   spd: number;
   total: number;
   is_real: boolean;
+  can_boss_evolve?: boolean;
+  boss_form?: string | null;
+  is_boss_form?: boolean;
   traits: string[];
   learnset: string[];
   default_skills: string[];

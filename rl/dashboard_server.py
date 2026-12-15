@@ -38,6 +38,45 @@ ALLOWED_TEAM_MODES = {"random", "custom_mixed", "custom", "mixed", "meta", "mirr
 NATURES = ["胆小", "保守", "爽朗", "固执", "大胆", "淘气", "温和", "慎重", "平衡"]
 _EXP_LOCK = threading.Lock()
 
+BOSS_EVOLVE_MAP = {
+    "迪莫": "圣光迪莫",
+    "魔力猫": "叶冕魔力猫",
+    "火神": "烈火战神",
+    "水灵": "圣水守护",
+    "鸭吉吉": "鸭吉吉国王",
+    "岚鸟": "霜翼领主",
+    "晶石蜗": "钻石蜗",
+    "音速犬": "风暴战犬",
+    "千棘盔": "千棘海针",
+    "幽影树": "幻影荆棘",
+    "蹦蹦花": "蹦蹦果",
+    "花魁蜂后": "女王蜂",
+    "彩蝶鲨": "神谕鲨",
+    "奇丽花": "奇丽果",
+    "布克棱岩": "迷嶂布莱克",
+    "恶魔狼": "恶魔狼王",
+    "仪式巨像": "祭礼巨像",
+    "白金独角兽": "彩虹独角兽",
+    "雪影娃娃": "雪影冰灵",
+    "爵士鹿": "波普鹿",
+    "梦想三三": "奇梦咪",
+    "伊兰亚龙": "伊兰龙",
+    "棋骑士": "棋契陛下",
+    "棋齐垒": "棋契陛下",
+    "棋祈督": "棋契陛下",
+    "棋绮后": "棋契陛下",
+    "圣剑-X": "圣剑骑士",
+}
+BOSS_FORM_NAMES = set(BOSS_EVOLVE_MAP.values()) | {"迷障布莱克", "超能阿布"}
+
+
+def _base_prefix(name: str) -> str:
+    s = (name or "").strip()
+    for sep in ("（", "("):
+        if sep in s:
+            s = s.split(sep, 1)[0].strip()
+    return s
+
 BUILTIN_PRESETS = [
     {
         "id": "builtin_meta_a",
@@ -214,6 +253,10 @@ def load_catalog() -> dict:
                 reverse=True,
             )
             default_skills = ls[:4] if len(ls) >= 4 else (ls + [k for k in ("防御", "音波弹", "快速移动", "当头棒喝") if k in skills_dict and k not in ls])[:4]
+            bprefix = _base_prefix(pname)
+            boss_form = BOSS_EVOLVE_MAP.get(bprefix)
+            is_boss_form = bprefix in BOSS_FORM_NAMES
+            can_boss = bool(boss_form or is_boss_form)
             pets.append({
                 "name": pname,
                 "types": types,
@@ -225,6 +268,9 @@ def load_catalog() -> dict:
                 "spd": spd,
                 "total": total,
                 "is_real": is_real,
+                "can_boss_evolve": can_boss,
+                "boss_form": boss_form,
+                "is_boss_form": is_boss_form,
                 "traits": traits,
                 "learnset": ls,
                 "default_skills": default_skills,

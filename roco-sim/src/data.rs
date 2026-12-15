@@ -1,6 +1,7 @@
 use crate::effects::{compile_skill, CompiledSkill, MacroCategory, RawSkillRow};
 use crate::math::BaseStats;
 use rand::seq::SliceRandom;
+use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -507,15 +508,91 @@ impl SimDatabase {
         s.hp == 105 && s.atk == 95 && s.matk == 95 && s.def == 85 && s.mdef == 85 && s.spd == 95
     }
 
-    pub fn random_valid_team(&self, rng: &mut ChaCha8Rng, size: usize) -> Vec<TeamSlotSpec> {
-        let mut eligible: Vec<usize> = self
-            .pets
-            .iter()
-            .filter(|p| p.learnset.len() >= 4 && !Self::is_placeholder_stats(&p.base_stats))
-            .map(|p| p.id)
-            .collect();
-        eligible.shuffle(rng);
+    fn base_name_prefix(pet_name: &str) -> &str {
+        pet_name
+            .trim()
+            .split(['（', '('])
+            .next()
+            .unwrap_or("")
+            .trim()
+    }
 
+    pub fn boss_evolved_form_name(pet_name: &str) -> Option<&'static str> {
+        const PAIRS: &[(&str, &str)] = &[
+            ("迪莫", "圣光迪莫"),
+            ("魔力猫", "叶冕魔力猫"),
+            ("火神", "烈火战神"),
+            ("水灵", "圣水守护"),
+            ("鸭吉吉", "鸭吉吉国王"),
+            ("岚鸟", "霜翼领主"),
+            ("晶石蜗", "钻石蜗"),
+            ("音速犬", "风暴战犬"),
+            ("千棘盔", "千棘海针"),
+            ("幽影树", "幻影荆棘"),
+            ("蹦蹦花", "蹦蹦果"),
+            ("花魁蜂后", "女王蜂"),
+            ("彩蝶鲨", "神谕鲨"),
+            ("奇丽花", "奇丽果"),
+            ("布克棱岩", "迷嶂布莱克"),
+            ("恶魔狼", "恶魔狼王"),
+            ("仪式巨像", "祭礼巨像"),
+            ("白金独角兽", "彩虹独角兽"),
+            ("雪影娃娃", "雪影冰灵"),
+            ("爵士鹿", "波普鹿"),
+            ("梦想三三", "奇梦咪"),
+            ("伊兰亚龙", "伊兰龙"),
+            ("棋骑士", "棋契陛下"),
+            ("棋齐垒", "棋契陛下"),
+            ("棋祈督", "棋契陛下"),
+            ("棋绮后", "棋契陛下"),
+            ("圣剑-X", "圣剑骑士"),
+        ];
+        let base = Self::base_name_prefix(pet_name);
+        PAIRS.iter().find(|(k, _)| *k == base).map(|(_, v)| *v)
+    }
+
+    pub fn is_boss_evolved_form(pet_name: &str) -> bool {
+        const BOSS_FORMS: &[&str] = &[
+            "圣光迪莫",
+            "叶冕魔力猫",
+            "烈火战神",
+            "圣水守护",
+            "鸭吉吉国王",
+            "霜翼领主",
+            "钻石蜗",
+            "风暴战犬",
+            "千棘海针",
+            "幻影荆棘",
+            "蹦蹦果",
+            "女王蜂",
+            "神谕鲨",
+            "奇丽果",
+            "迷嶂布莱克",
+            "迷障布莱克",
+            "恶魔狼王",
+            "祭礼巨像",
+            "彩虹独角兽",
+            "雪影冰灵",
+            "波普鹿",
+            "奇梦咪",
+            "伊兰龙",
+            "棋契陛下",
+            "圣剑骑士",
+            "超能阿布",
+        ];
+        let base = Self::base_name_prefix(pet_name);
+        BOSS_FORMS.contains(&base)
+    }
+
+    pub fn can_use_evolution_power(pet_name: &str) -> bool {
+        Self::boss_evolved_form_name(pet_name).is_some() || Self::is_boss_evolved_form(pet_name)
+    }
+
+    pub fn team_has_boss_capable_pet(team: &[TeamSlotSpec]) -> bool {
+        team.iter().any(|s| Self::can_use_evolution_power(&s.pet_name))
+    }
+
+    fn build_random_slot(&self, pid: usize, rng: &mut ChaCha8Rng) -> TeamSlotSpec {
         let natures = ["胆小", "保守", "爽朗", "固执", "大胆", "淘气", "温和", "平衡"];
         let iv_presets = [
             ["hp", "matk", "spd"],
@@ -524,58 +601,139 @@ impl SimDatabase {
             ["hp", "atk", "def"],
         ];
 
+        let pet = &self.pets[pid];
+        let mut attacks: Vec<usize> = pet
+            .learnset
+            .iter()
+            .copied()
+            .filter(|&sid| self.skills[sid].macro_cat == MacroCategory::Attack)
+            .collect();
+        let mut others: Vec<usize> = pet
+            .learnset
+            .iter()
+            .copied()
+            .filter(|&sid| self.skills[sid].macro_cat != MacroCategory::Attack)
+            .collect();
+        attacks.shuffle(rng);
+        others.shuffle(rng);
+
+        let mut chosen = Vec::with_capacity(4);
+        for sid in attacks.iter().take(2) {
+            chosen.push(*sid);
+        }
+        for sid in others.iter().take(2) {
+            if !chosen.contains(sid) {
+                chosen.push(*sid);
+            }
+        }
+        for &sid in attacks.iter().chain(others.iter()) {
+            if chosen.len() >= 4 {
+                break;
+            }
+            if !chosen.contains(&sid) {
+                chosen.push(sid);
+            }
+        }
+
+        let nature = *natures.choose(rng).unwrap_or(&"平衡");
+        let iv_pick = iv_presets.choose(rng).unwrap_or(&["hp", "matk", "spd"]);
+        TeamSlotSpec {
+            pet_name: pet.name.clone(),
+            nature: nature.to_string(),
+            ivs: iv_pick.iter().map(|s| s.to_string()).collect(),
+            skills: chosen
+                .into_iter()
+                .map(|sid| self.skills[sid].name.clone())
+                .collect(),
+            bloodline: pet.types.first().cloned().unwrap_or_else(|| "普通".into()),
+        }
+    }
+
+    pub fn random_valid_team(&self, rng: &mut ChaCha8Rng, size: usize) -> Vec<TeamSlotSpec> {
+        let mut eligible: Vec<usize> = self
+            .pets
+            .iter()
+            .filter(|p| {
+                p.learnset.len() >= 4
+                    && !Self::is_placeholder_stats(&p.base_stats)
+                    && !Self::is_boss_evolved_form(&p.name)
+            })
+            .map(|p| p.id)
+            .collect();
+        eligible.shuffle(rng);
+
         eligible
             .into_iter()
             .take(size)
-            .map(|pid| {
-                let pet = &self.pets[pid];
-                let mut attacks: Vec<usize> = pet
-                    .learnset
-                    .iter()
-                    .copied()
-                    .filter(|&sid| self.skills[sid].macro_cat == MacroCategory::Attack)
-                    .collect();
-                let mut others: Vec<usize> = pet
-                    .learnset
-                    .iter()
-                    .copied()
-                    .filter(|&sid| self.skills[sid].macro_cat != MacroCategory::Attack)
-                    .collect();
-                attacks.shuffle(rng);
-                others.shuffle(rng);
-
-                let mut chosen = Vec::with_capacity(4);
-                for sid in attacks.iter().take(2) {
-                    chosen.push(*sid);
-                }
-                for sid in others.iter().take(2) {
-                    if !chosen.contains(sid) {
-                        chosen.push(*sid);
-                    }
-                }
-                for &sid in attacks.iter().chain(others.iter()) {
-                    if chosen.len() >= 4 {
-                        break;
-                    }
-                    if !chosen.contains(&sid) {
-                        chosen.push(sid);
-                    }
-                }
-
-                let nature = *natures.choose(rng).unwrap_or(&"平衡");
-                let iv_pick = iv_presets.choose(rng).unwrap_or(&["hp", "matk", "spd"]);
-                TeamSlotSpec {
-                    pet_name: pet.name.clone(),
-                    nature: nature.to_string(),
-                    ivs: iv_pick.iter().map(|s| s.to_string()).collect(),
-                    skills: chosen
-                        .into_iter()
-                        .map(|sid| self.skills[sid].name.clone())
-                        .collect(),
-                    bloodline: pet.types.first().cloned().unwrap_or_else(|| "普通".into()),
-                }
-            })
+            .map(|pid| self.build_random_slot(pid, rng))
             .collect()
+    }
+
+    pub fn random_valid_team_for_magic(
+        &self,
+        rng: &mut ChaCha8Rng,
+        size: usize,
+        magic: &str,
+    ) -> Vec<TeamSlotSpec> {
+        if magic.trim() != "进化之力" || size == 0 {
+            return self.random_valid_team(rng, size);
+        }
+
+        let mut boss_pool: Vec<usize> = self
+            .pets
+            .iter()
+            .filter(|p| {
+                p.learnset.len() >= 4
+                    && !Self::is_placeholder_stats(&p.base_stats)
+                    && Self::boss_evolved_form_name(&p.name).is_some()
+            })
+            .map(|p| p.id)
+            .collect();
+        boss_pool.shuffle(rng);
+
+        let mut general_pool: Vec<usize> = self
+            .pets
+            .iter()
+            .filter(|p| {
+                p.learnset.len() >= 4
+                    && !Self::is_placeholder_stats(&p.base_stats)
+                    && !Self::is_boss_evolved_form(&p.name)
+            })
+            .map(|p| p.id)
+            .collect();
+        general_pool.shuffle(rng);
+
+        let mut chosen_ids: Vec<usize> = Vec::with_capacity(size);
+        if let Some(&boss_pid) = boss_pool.first() {
+            chosen_ids.push(boss_pid);
+        }
+        for pid in general_pool {
+            if chosen_ids.len() >= size {
+                break;
+            }
+            if !chosen_ids.contains(&pid) {
+                chosen_ids.push(pid);
+            }
+        }
+        chosen_ids.shuffle(rng);
+        chosen_ids
+            .into_iter()
+            .map(|pid| self.build_random_slot(pid, rng))
+            .collect()
+    }
+
+    pub fn random_team_and_magic(
+        &self,
+        rng: &mut ChaCha8Rng,
+        size: usize,
+    ) -> (Vec<TeamSlotSpec>, String) {
+        let magic = if rng.gen_bool(0.5) {
+            "进化之力".to_string()
+        } else {
+            "愿力强化".to_string()
+        };
+        let team = self.random_valid_team_for_magic(rng, size, &magic);
+        (team, magic)
     }
 
     pub fn normalize_team_specs(&self, specs: &[TeamSlotSpec]) -> Vec<TeamSlotSpec> {
@@ -642,14 +800,6 @@ impl SimDatabase {
         cfg: &CustomMatchupConfig,
         rng: &mut ChaCha8Rng,
     ) -> (Vec<TeamSlotSpec>, Vec<TeamSlotSpec>, String, String) {
-        let mut p1 = self.normalize_team_specs(&cfg.p1_team);
-        let mut p2 = self.normalize_team_specs(&cfg.p2_team);
-        if p1.is_empty() {
-            p1 = self.random_valid_team(rng, 6);
-        }
-        if p2.is_empty() {
-            p2 = self.random_valid_team(rng, 6);
-        }
         let norm_magic = |m: &str| -> String {
             if m.trim() == "进化之力" {
                 "进化之力".to_string()
@@ -657,6 +807,21 @@ impl SimDatabase {
                 "愿力强化".to_string()
             }
         };
-        (p1, p2, norm_magic(&cfg.p1_magic), norm_magic(&cfg.p2_magic))
+        let mut m1 = norm_magic(&cfg.p1_magic);
+        let mut m2 = norm_magic(&cfg.p2_magic);
+
+        let mut p1 = self.normalize_team_specs(&cfg.p1_team);
+        let mut p2 = self.normalize_team_specs(&cfg.p2_team);
+        if p1.is_empty() {
+            p1 = self.random_valid_team_for_magic(rng, 6, &m1);
+        } else if m1 == "进化之力" && !Self::team_has_boss_capable_pet(&p1) {
+            m1 = "愿力强化".to_string();
+        }
+        if p2.is_empty() {
+            p2 = self.random_valid_team_for_magic(rng, 6, &m2);
+        } else if m2 == "进化之力" && !Self::team_has_boss_capable_pet(&p2) {
+            m2 = "愿力强化".to_string();
+        }
+        (p1, p2, m1, m2)
     }
 }

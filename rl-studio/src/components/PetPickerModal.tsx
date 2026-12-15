@@ -29,6 +29,7 @@ export function PetPickerModal({
 }: PetPickerModalProps) {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("全部");
+  const [bossOnly, setBossOnly] = useState(false);
 
   const defaultPet = useMemo(() => {
     if (initialSlot) {
@@ -61,12 +62,13 @@ export function PetPickerModal({
     const q = query.trim().toLowerCase();
     return catalog.pets
       .filter((p) => {
+        if (bossOnly && !p.can_boss_evolve) return false;
         if (typeFilter !== "全部" && !p.types.includes(typeFilter)) return false;
         if (!q) return true;
         return p.name.toLowerCase().includes(q) || p.types.some((t) => t.toLowerCase().includes(q));
       })
       .slice(0, 120);
-  }, [catalog.pets, query, typeFilter]);
+  }, [catalog.pets, query, typeFilter, bossOnly]);
 
   const activePet: CatalogPet | undefined = useMemo(
     () => catalog.pets.find((p) => p.name === selectedName) ?? defaultPet,
@@ -146,6 +148,10 @@ export function PetPickerModal({
                 </option>
               ))}
             </select>
+            <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600, color: "#92400e" }}>
+              <input type="checkbox" checked={bossOnly} onChange={(e) => setBossOnly(e.target.checked)} />
+              👑 仅看可首领化精灵（支持进化之力）
+            </label>
             <div style={{ fontSize: 11, color: "var(--muted)" }}>
               显示前 {filteredPets.length} 只（共 {catalog.pets.length} 只图鉴精灵）
             </div>
@@ -156,8 +162,11 @@ export function PetPickerModal({
                   className={`pet-item ${activePet?.name === p.name ? "active" : ""}`}
                   onClick={() => handleSelectPet(p)}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <b>{p.name}</b>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                    <b>
+                      {p.can_boss_evolve ? "👑 " : ""}
+                      {p.name}
+                    </b>
                     <span style={{ fontSize: 11, color: "var(--muted)" }}>种族 {p.total}</span>
                   </div>
                   <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
@@ -185,6 +194,11 @@ export function PetPickerModal({
                       {t}
                     </span>
                   ))}
+                  {activePet.can_boss_evolve && (
+                    <span className="pill warn">
+                      👑 可首领化{activePet.boss_form ? ` → ${activePet.boss_form}` : "（首领形态）"}
+                    </span>
+                  )}
                   {activePet.traits.length > 0 && (
                     <span className="pill">特性: {activePet.traits.join(" / ")}</span>
                   )}

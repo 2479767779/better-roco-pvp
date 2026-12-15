@@ -220,8 +220,11 @@ function StudioInner() {
   }
 
   function randomFillSide(side: "P1" | "P2") {
-    const pool = catalog.pets.filter((p) => p.learnset.length >= 4);
-    const source = pool.length >= 6 ? pool : catalog.pets;
+    const magic = side === "P1" ? p1Magic : p2Magic;
+    const realPool = catalog.pets.filter(
+      (p) => p.learnset.length >= 4 && p.is_real && !p.is_boss_form
+    );
+    const source = realPool.length >= 6 ? realPool : catalog.pets.filter((p) => p.learnset.length >= 4);
     if (source.length === 0) return;
     const picked: TeamSlotSpec[] = [];
     const used = new Set<string>();
@@ -230,19 +233,30 @@ function StudioInner() {
       ["hp", "atk", "spd"],
       ["hp", "def", "mdef"],
     ];
+    const toSpec = (pet: (typeof source)[number]): TeamSlotSpec => ({
+      pet_name: pet.name,
+      nature: catalog.natures[Math.floor(Math.random() * catalog.natures.length)] || "平衡",
+      ivs: ivPresets[Math.floor(Math.random() * ivPresets.length)],
+      skills: pet.default_skills.slice(0, 4),
+      bloodline: pet.types[0] || "普通",
+    });
+
+    if (magic === "进化之力") {
+      const bossPool = source.filter((p) => p.can_boss_evolve);
+      if (bossPool.length > 0) {
+        const bp = bossPool[Math.floor(Math.random() * bossPool.length)];
+        used.add(bp.name);
+        picked.push(toSpec(bp));
+      }
+    }
+
     let guard = 0;
     while (picked.length < 6 && guard < 200) {
       guard++;
       const pet = source[Math.floor(Math.random() * source.length)];
       if (!pet || used.has(pet.name)) continue;
       used.add(pet.name);
-      picked.push({
-        pet_name: pet.name,
-        nature: catalog.natures[Math.floor(Math.random() * catalog.natures.length)] || "平衡",
-        ivs: ivPresets[Math.floor(Math.random() * ivPresets.length)],
-        skills: pet.default_skills.slice(0, 4),
-        bloodline: pet.types[0] || "普通",
-      });
+      picked.push(toSpec(pet));
     }
     if (side === "P1") {
       setP1Random(false);
@@ -253,6 +267,34 @@ function StudioInner() {
       setP2Team(picked);
       if (teamMode === "random") setTeamMode("custom_mixed");
     }
+  }
+
+  function addBossPetToSide(side: "P1" | "P2") {
+    const curTeam = side === "P1" ? p1Team : p2Team;
+    const existing = new Set(curTeam.map((s) => s.pet_name));
+    const bossPool = catalog.pets.filter(
+      (p) => p.learnset.length >= 4 && p.is_real && p.can_boss_evolve && !p.is_boss_form && !existing.has(p.name)
+    );
+    const fallbackPool = catalog.pets.filter((p) => p.can_boss_evolve);
+    const pool = bossPool.length > 0 ? bossPool : fallbackPool;
+    if (pool.length === 0) return;
+    const pet = pool[Math.floor(Math.random() * pool.length)];
+    const spec: TeamSlotSpec = {
+      pet_name: pet.name,
+      nature: "胆小",
+      ivs: ["hp", "matk", "spd"],
+      skills: pet.default_skills.slice(0, 4),
+      bloodline: pet.types[0] || "普通",
+    };
+    const next = curTeam.length < 6 ? [...curTeam, spec] : [spec, ...curTeam.slice(1)];
+    if (side === "P1") {
+      setP1Random(false);
+      setP1Team(next);
+    } else {
+      setP2Random(false);
+      setP2Team(next);
+    }
+    if (teamMode === "random") setTeamMode("custom_mixed");
   }
 
   function importPresetToSide(side: "P1" | "P2", presetId: string) {
@@ -463,6 +505,16 @@ function StudioInner() {
     }
   }
 
+  const bossMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of catalog.pets) {
+      if (p.can_boss_evolve) {
+        map[p.name] = p.boss_form || "首领形态";
+      }
+    }
+    return map;
+  }, [catalog.pets]);
+
   const matchupSummaryText = useMemo(() => {
     const p1Desc = p1Random
       ? `P1 全随机6宠 (${p1Magic})`
@@ -553,7 +605,7 @@ function StudioInner() {
 
           <div className="notice-banner">
             <span>
-              <b>实测规则已校准：</b>Lv60 5★ Formula v3 · 全随机仅抽 <b>520 只真实种族值精灵</b>（过滤占位模板）· 队伍魔法为<b>「愿力强化」(应对+150%)</b> / <b>「进化之力」(首发血脉强化)</b>。
+              <b>实测规则已校准：</b>Lv60 5★ Formula v3 · 全随机仅抽 <b>520 只真实种族值精灵</b>并 <b>50%/50% 随机抽选「愿力强化」与「进化之力」</b>（进化之力必保底 ≥1 只可首领化精灵）。
             </span>
             <span className="pill warn">{matchupSummaryText}</span>
           </div>
@@ -623,10 +675,12 @@ function StudioInner() {
               team={p1Team}
               magic={p1Magic}
               presets={catalog.presets}
+              bossMap={bossMap}
               onChangeMagic={setP1Magic}
               onClickSlot={(slot) => setPickerState({ side: "P1", slot })}
               onClearSlot={(idx) => setP1Team((prev) => prev.filter((_, i) => i !== idx))}
               onFillRandom={() => randomFillSide("P1")}
+              onAddBossPet={() => addBossPetToSide("P1")}
               onImportPreset={(id) => importPresetToSide("P1", id)}
               onSavePreset={() => saveSideAsPreset("P1")}
             />
@@ -641,10 +695,12 @@ function StudioInner() {
               team={p2Team}
               magic={p2Magic}
               presets={catalog.presets}
+              bossMap={bossMap}
               onChangeMagic={setP2Magic}
               onClickSlot={(slot) => setPickerState({ side: "P2", slot })}
               onClearSlot={(idx) => setP2Team((prev) => prev.filter((_, i) => i !== idx))}
               onFillRandom={() => randomFillSide("P2")}
+              onAddBossPet={() => addBossPetToSide("P2")}
               onImportPreset={(id) => importPresetToSide("P2", id)}
               onSavePreset={() => saveSideAsPreset("P2")}
             />
@@ -810,6 +866,14 @@ function StudioInner() {
                   ■ 停止训练
                 </button>
               )}
+              <button
+                className="btn"
+                onClick={() => handleDistillMcts(6)}
+                disabled={distillLoading || isRunning}
+                title="让蒙特卡洛树搜索专家打 6 局全随机对局，把走法存入经验池供后续训练模仿学习"
+              >
+                {distillLoading ? "MCTS 采样中..." : "⚡ 采集 6 局蒙特卡洛专家样本"}
+              </button>
             </div>
 
             {trainMsg && (

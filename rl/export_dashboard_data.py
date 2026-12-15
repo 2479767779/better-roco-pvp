@@ -187,9 +187,10 @@ def main() -> None:
         out = run_arena(["--games", str(games), "--mode", mode, "--p1", p1, "--p2", p2, "--seed", str(seed)])
         benchmarks.append(parse_arena_summary(out, p1, p2, mode, games))
 
+    trace_seed = int(time.time()) & 0x7FFFFFFF
     trace_specs = [
-        ("NeuralAgent(PPO) vs HeuristicAgent · 全随机 6v6 对局", "neural", "heuristic", "random", 42),
-        ("ISMctsAgent vs HeuristicAgent · 主流天梯对局", "mcts", "heuristic", "meta", 42),
+        ("NeuralAgent(PPO) vs HeuristicAgent · 全随机 6v6 对局", "neural", "heuristic", "random", trace_seed),
+        ("ISMctsAgent vs HeuristicAgent · 主流天梯对局", "mcts", "heuristic", "meta", trace_seed + 1),
     ]
     traces = []
     for title, p1, p2, mode, seed in trace_specs:

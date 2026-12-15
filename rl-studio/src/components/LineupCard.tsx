@@ -7,10 +7,12 @@ interface LineupCardProps {
   team: TeamSlotSpec[];
   magic: "愿力强化" | "进化之力";
   presets: TeamPreset[];
+  bossMap: Record<string, string>;
   onChangeMagic: (magic: "愿力强化" | "进化之力") => void;
   onClickSlot: (index: number) => void;
   onClearSlot: (index: number) => void;
   onFillRandom: () => void;
+  onAddBossPet: () => void;
   onImportPreset: (presetId: string) => void;
   onSavePreset: () => void;
 }
@@ -22,14 +24,18 @@ export function LineupCard({
   team,
   magic,
   presets,
+  bossMap,
   onChangeMagic,
   onClickSlot,
   onClearSlot,
   onFillRandom,
+  onAddBossPet,
   onImportPreset,
   onSavePreset,
 }: LineupCardProps) {
   const filledCount = team.length;
+  const hasBossPet = team.some((s) => Boolean(bossMap[s.pet_name]));
+  const missingBossForEvo = !isRandomMode && magic === "进化之力" && !hasBossPet;
 
   return (
     <div className="card">
@@ -88,10 +94,42 @@ export function LineupCard({
             className={`magic-btn ${magic === m ? "active" : ""}`}
             onClick={() => onChangeMagic(m)}
           >
-            {m === "愿力强化" ? "✨ 愿力强化 (2次愿力冲击 · 应对+150%)" : "🧬 进化之力 (首发血脉强化)"}
+            {m === "愿力强化" ? "✨ 愿力强化 (2次愿力冲击 · 应对+150%)" : "🧬 进化之力 (首领血脉超进化)"}
           </button>
         ))}
       </div>
+
+      {isRandomMode && (
+        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 10 }}>
+          全随机 6v6 将自动 50% / 50% 随机抽选「愿力强化」与「进化之力」，抽到进化之力时必保底 ≥1 只可首领化精灵。
+        </div>
+      )}
+
+      {missingBossForEvo && (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            padding: "8px 10px",
+            marginBottom: 10,
+            borderRadius: 10,
+            background: "#fef3c7",
+            border: "1px solid #f59e0b",
+            color: "#92400e",
+            fontSize: 12,
+          }}
+        >
+          <span>
+            ⚠️ <b>进化之力</b>需要队内至少包含 1 只可首领化精灵（当前未包含，开战时会自动回退为愿力强化）
+          </span>
+          <button className="btn sm primary" onClick={onAddBossPet}>
+            + 随机放入 1 只可首领化精灵
+          </button>
+        </div>
+      )}
 
       <div className="slots-6">
         {Array.from({ length: 6 }).map((_, idx) => {
@@ -136,7 +174,10 @@ export function LineupCard({
                 ×
               </button>
               <span className="slot-num">#{idx + 1} · {slot.nature}</span>
-              <span className="slot-pet-name">{slot.pet_name}</span>
+              <span className="slot-pet-name">
+                {bossMap[slot.pet_name] ? "👑 " : ""}
+                {slot.pet_name}
+              </span>
               {slot.bloodline && <span className="type-badge">{slot.bloodline}</span>}
               <div className="slot-skills">
                 {slot.skills.slice(0, 4).map((sk) => (

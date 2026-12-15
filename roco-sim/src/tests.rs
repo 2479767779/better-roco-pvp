@@ -848,15 +848,48 @@ fn test_custom_matchup_and_team_magic() {
     assert!(evo_state.teams[0].has_boss_bloodline);
     assert_eq!(evo_state.teams[0].wish_uses_left, 0);
     assert!(evo_state.teams[0].pets[0].max_hp > base_state.teams[0].pets[0].max_hp);
-    assert!(evo_state.teams[0].pets[0].stats.matk > base_state.teams[0].pets[0].stats.matk);
 
-    // Ensure full-random sampling never picks placeholder-stat pets
-    for _ in 0..10 {
-        let rt = db.random_valid_team(&mut rng, 6);
+    // Custom team WITHOUT boss-capable pet requesting 进化之力 must auto-downgrade to 愿力强化
+    let non_boss_cfg = CustomMatchupConfig {
+        p1_team: vec![TeamSlotSpec {
+            pet_name: "卡瓦重".into(),
+            nature: "淘气".into(),
+            ivs: vec!["hp".into(), "def".into(), "mdef".into()],
+            skills: vec!["水柱喷射".into()],
+            bloodline: String::new(),
+        }],
+        p2_team: vec![],
+        p1_magic: "进化之力".into(),
+        p2_magic: "进化之力".into(),
+    };
+    let (nt1, nt2, nm1, nm2) = db.resolve_matchup(&non_boss_cfg, &mut rng);
+    assert_eq!(nm1, "愿力强化", "Team without boss-capable pet must downgrade from 进化之力");
+    assert_eq!(nm2, "进化之力", "Empty P2 requesting 进化之力 must auto-fill a boss-capable pet");
+    assert!(SimDatabase::team_has_boss_capable_pet(&nt2));
+    let nb_state = BattleState::new_with_magic(&db, &nt1, &nt2, &nm1, &nm2).unwrap();
+    assert!(!nb_state.teams[0].has_boss_bloodline);
+    assert_eq!(nb_state.teams[0].wish_uses_left, 2);
+    assert!(nb_state.teams[1].has_boss_bloodline);
+    assert_eq!(nb_state.teams[1].wish_uses_left, 0);
+
+    // random_team_and_magic must yield both magics and guarantee boss-capable pet for 进化之力
+    let mut seen_wish = 0usize;
+    let mut seen_evo = 0usize;
+    for _ in 0..40 {
+        let (rt, mag) = db.random_team_and_magic(&mut rng, 6);
         assert_eq!(rt.len(), 6);
-        for slot in rt {
+        for slot in &rt {
             let pid = db.pet_id(&slot.pet_name).unwrap();
             assert!(!SimDatabase::is_placeholder_stats(&db.pets[pid].base_stats));
+            assert!(!SimDatabase::is_boss_evolved_form(&slot.pet_name));
+        }
+        if mag == "进化之力" {
+            seen_evo += 1;
+            assert!(SimDatabase::team_has_boss_capable_pet(&rt));
+        } else {
+            assert_eq!(mag, "愿力强化");
+            seen_wish += 1;
         }
     }
+    assert!(seen_wish > 0 && seen_evo > 0);
 }

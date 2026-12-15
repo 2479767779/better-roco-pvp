@@ -134,9 +134,18 @@ fn format_event(ev: &TurnEvent) -> String {
     }
 }
 
-fn format_lineup(team: &[TeamSlotSpec]) -> String {
+fn format_lineup(team: &[TeamSlotSpec], magic: &str) -> String {
+    let mut marked_boss = false;
     team.iter()
-        .map(|s| format!("{}({})[{}]", s.pet_name, s.nature, s.skills.join("/")))
+        .map(|s| {
+            let tag = if magic == "进化之力" && !marked_boss && SimDatabase::can_use_evolution_power(&s.pet_name) {
+                marked_boss = true;
+                "★首领"
+            } else {
+                ""
+            };
+            format!("{}{}({})[{}]", s.pet_name, tag, s.nature, s.skills.join("/"))
+        })
         .collect::<Vec<_>>()
         .join(" | ")
 }
@@ -244,20 +253,14 @@ fn main() {
             if let Some(ref cfg) = custom_matchup {
                 db.resolve_matchup(cfg, &mut rng)
             } else {
-                (
-                    db.random_valid_team(&mut rng, 6),
-                    db.random_valid_team(&mut rng, 6),
-                    "愿力强化".to_string(),
-                    "愿力强化".to_string(),
-                )
+                let (t1, m1) = db.random_team_and_magic(&mut rng, 6);
+                let (t2, m2) = db.random_team_and_magic(&mut rng, 6);
+                (t1, t2, m1, m2)
             }
         } else if mode == "random" || mode == "custom_mixed" {
-            (
-                db.random_valid_team(&mut rng, 6),
-                db.random_valid_team(&mut rng, 6),
-                "愿力强化".to_string(),
-                "愿力强化".to_string(),
-            )
+            let (t1, m1) = db.random_team_and_magic(&mut rng, 6);
+            let (t2, m2) = db.random_team_and_magic(&mut rng, 6);
+            (t1, t2, m1, m2)
         } else if mode == "mirror" {
             (
                 db.default_meta_team_a(),
@@ -290,8 +293,8 @@ fn main() {
                 a1.name(),
                 a2.name()
             );
-            println!("P1 Lineup [{m1}]: {}", format_lineup(&t1));
-            println!("P2 Lineup [{m2}]: {}", format_lineup(&t2));
+            println!("P1 Lineup [{m1}]: {}", format_lineup(&t1, &m1));
+            println!("P2 Lineup [{m2}]: {}", format_lineup(&t2, &m2));
         }
 
         let mut pending_exp: Vec<PendingExpStep> = Vec::new();
