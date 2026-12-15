@@ -402,14 +402,42 @@ fn build_team_state(db: &SimDatabase, specs: &[TeamSlotSpec]) -> Result<TeamStat
     })
 }
 
+fn apply_team_magic(team: &mut TeamState, magic: &str) {
+    if magic.trim() == "进化之力" {
+        team.has_boss_bloodline = true;
+        team.wish_uses_left = 0;
+        if let Some(lead) = team.pets.first_mut() {
+            lead.max_hp = (lead.max_hp * 115) / 100;
+            lead.hp = lead.max_hp;
+            lead.stats.atk = (lead.stats.atk * 110) / 100;
+            lead.stats.matk = (lead.stats.matk * 110) / 100;
+        }
+    } else {
+        team.has_boss_bloodline = false;
+        team.wish_uses_left = 2;
+    }
+}
+
 impl BattleState {
     pub fn new(
         db: &SimDatabase,
         team1: &[TeamSlotSpec],
         team2: &[TeamSlotSpec],
     ) -> Result<Self, String> {
-        let t1 = build_team_state(db, team1)?;
-        let t2 = build_team_state(db, team2)?;
+        Self::new_with_magic(db, team1, team2, "愿力强化", "愿力强化")
+    }
+
+    pub fn new_with_magic(
+        db: &SimDatabase,
+        team1: &[TeamSlotSpec],
+        team2: &[TeamSlotSpec],
+        p1_magic: &str,
+        p2_magic: &str,
+    ) -> Result<Self, String> {
+        let mut t1 = build_team_state(db, team1)?;
+        let mut t2 = build_team_state(db, team2)?;
+        apply_team_magic(&mut t1, p1_magic);
+        apply_team_magic(&mut t2, p2_magic);
         let m1 = t1.pets.len() as u8;
         let m2 = t2.pets.len() as u8;
         Ok(Self {

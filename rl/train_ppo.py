@@ -5,12 +5,13 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import time
 from pathlib import Path
 import numpy as np
 
 from env import VecRocoEnv
-from onnx_export import export_mlp_onnx, save_json_checkpoint
+from onnx_export import export_mlp_onnx, load_json_checkpoint, save_json_checkpoint
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,14 +109,21 @@ class AdamOptimizer:
 def evaluate_vs(
     weights: dict[str, np.ndarray],
     opp_mode: int,
-    team_mode: int = VecRocoEnv.TEAM_MIXED,
+    team_mode: int | str = VecRocoEnv.TEAM_RANDOM,
+    matchup_json: str | None = None,
     num_envs: int = 16,
     max_steps: int = 180,
     seed: int = 999,
 ) -> tuple[float, int]:
     wins = 0
     losses = 0
-    with VecRocoEnv(num_envs=num_envs, team_mode=team_mode, opp_mode=opp_mode, seed=seed) as ev:
+    with VecRocoEnv(
+        num_envs=num_envs,
+        team_mode=team_mode,
+        opp_mode=opp_mode,
+        seed=seed,
+        matchup_json=matchup_json,
+    ) as ev:
         obs1, mask1, _, _ = ev.reset()
         for _ in range(max_steps):
             logits, _, _ = forward(weights, obs1)
@@ -135,17 +143,31 @@ def count_params(w: dict[str, np.ndarray]) -> int:
     return int(sum(v.size for v in w.values()))
 
 
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.03)
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(0.03)
+
+
 def write_telemetry(
     history_path: Path,
     public_path: Path,
     meta: dict,
     history: list[dict],
 ) -> None:
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    history_path.write_text(
-        json.dumps({"meta": meta, "history": history}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _atomic_write_json(history_path, {"meta": meta, "history": history})
 
     existing: dict = {}
     if public_path.exists():
@@ -153,24 +175,192 @@ def write_telemetry(
             existing = json.loads(public_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    existing.setdefault("arena_benchmarks", [])
+    existing.setdefault("traces", [])
     existing["meta"] = meta
     existing["history"] = history
-    public_path.parent.mkdir(parents=True, exist_ok=True)
-    public_path.write_text(
-        json.dumps(existing, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+    _atomic_write_json(public_path, existing)
+
+
+def _summarize_matchup(team_mode: str, matchup_json: str | None) -> str:
+    if team_mode == "random":
+        return "全随机 6v6 vs 全随机 6v6（主力训练）"
+    if team_mode == "mixed":
+        return "70% 全随机 6v6 + 30% 天梯体系"
+    if team_mode == "meta":
+        return "主流天梯 A vs B 交替"
+    if team_mode == "mirror":
+        return "主流天梯 A 镜像内战"
+    if matchup_json:
+        try:
+            cfg = json.loads(matchup_json)
+            p1 = cfg.get("p1_team") or []
+            p2 = cfg.get("p2_team") or []
+            m1 = cfg.get("p1_magic") or "愿力强化"
+            m2 = cfg.get("p2_magic") or "愿力强化"
+            p1_txt = f"{p1[0]['pet_name']}等{len(p1)}宠·{m1}" if p1 else f"全随机6宠·{m1}"
+            p2_txt = f"{p2[0]['pet_name']}等{len(p2)}宠·{m2}" if p2 else f"全随机6宠·{m2}"
+            prefix = "主力全随机 + 25%自定义: " if team_mode == "custom_mixed" else "自定义配对: "
+            return f"{prefix}P1({p1_txt}) vs P2({p2_txt})"
+        except Exception:
+            pass
+    return f"模式: {team_mode}"
+
+
+def load_experience_buffer(
+    path: Path,
+    obs_dim: int,
+    num_actions: int,
+    max_samples: int = 25000,
+) -> dict[str, np.ndarray] | None:
+    if not path.exists():
+        return None
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    if not lines:
+        return None
+    if len(lines) > max_samples:
+        lines = lines[-max_samples:]
+
+    obs_list: list[list[float]] = []
+    mask_list: list[list[int]] = []
+    act_list: list[int] = []
+    out_list: list[float] = []
+    for ln in lines:
+        try:
+            row = json.loads(ln)
+            o = row["obs"]
+            m = row["mask"]
+            a = int(row["act"])
+            y = float(row.get("outcome", 0.0))
+            if len(o) != obs_dim or len(m) != num_actions:
+                continue
+            if not (0 <= a < num_actions) or int(m[a]) <= 0:
+                continue
+            arr_o = np.asarray(o, dtype=np.float32)
+            if not np.all(np.isfinite(arr_o)):
+                continue
+            obs_list.append(o)
+            mask_list.append(m)
+            act_list.append(a)
+            out_list.append(max(-1.0, min(1.0, y)))
+        except Exception:
+            continue
+
+    if len(obs_list) < 16:
+        return None
+    outcomes = np.asarray(out_list, dtype=np.float32)
+    return {
+        "obs": np.asarray(obs_list, dtype=np.float32),
+        "mask": np.asarray(mask_list, dtype=np.uint8),
+        "act": np.asarray(act_list, dtype=np.int64),
+        "outcome": outcomes,
+        "pol_mask": (outcomes >= 0.0).astype(np.float32),
+    }
+
+
+def bc_value_step(
+    weights: dict[str, np.ndarray],
+    opt: AdamOptimizer,
+    mb_obs: np.ndarray,
+    mb_mask: np.ndarray,
+    mb_act: np.ndarray,
+    mb_outcome: np.ndarray,
+    mb_pol_mask: np.ndarray,
+    bc_weight: float,
+) -> tuple[float, float]:
+    m_len = float(len(mb_obs))
+    logits, val, cache = forward(weights, mb_obs)
+    probs, lp = masked_softmax_logprobs(logits, mb_mask)
+
+    valid = mb_mask > 0
+    n_pol = max(float(np.sum(mb_pol_mask)), 1.0)
+    chosen_lp = lp[np.arange(len(mb_obs)), mb_act]
+    bc_loss = float(-np.sum(mb_pol_mask * chosen_lp) / n_pol)
+
+    one_hot = np.zeros_like(probs)
+    one_hot[np.arange(len(mb_obs)), mb_act] = 1.0
+    d_logits = np.where(
+        valid,
+        (bc_weight / n_pol) * mb_pol_mask[:, None] * (probs - one_hot),
+        0.0,
     )
+
+    v_diff = val - mb_outcome
+    v_loss = float(0.5 * np.mean(v_diff * v_diff))
+    d_v_raw = (bc_weight * 0.5 * v_diff / m_len)[:, None] * (1.0 - val[:, None] ** 2)
+
+    h2 = cache["h2"]
+    h1 = cache["h1"]
+    g_wp = d_logits.T @ h2
+    g_bp = np.sum(d_logits, axis=0)
+    g_wv = d_v_raw.T @ h2
+    g_bv = np.sum(d_v_raw, axis=0)
+
+    d_h2 = d_logits @ weights["wp"] + d_v_raw @ weights["wv"]
+    d_z2 = d_h2 * (cache["z2"] > 0)
+    g_w2 = d_z2.T @ h1
+    g_b2 = np.sum(d_z2, axis=0)
+
+    d_h1 = d_z2 @ weights["w2"]
+    d_z1 = d_h1 * (cache["z1"] > 0)
+    g_w1 = d_z1.T @ mb_obs
+    g_b1 = np.sum(d_z1, axis=0)
+
+    grads = {
+        "w1": g_w1,
+        "b1": g_b1,
+        "w2": g_w2,
+        "b2": g_b2,
+        "wp": g_wp,
+        "bp": g_bp,
+        "wv": g_wv,
+        "bv": g_bv,
+    }
+    opt.step(weights, grads)
+    return bc_loss, v_loss
 
 
 def train(args: argparse.Namespace) -> None:
     rng = np.random.default_rng(args.seed)
+    matchup_json: str | None = None
+    if getattr(args, "matchup", ""):
+        mp = Path(args.matchup)
+        if mp.exists():
+            matchup_json = mp.read_text(encoding="utf-8")
+
+    team_mode_int = VecRocoEnv.TEAM_MODE_MAP.get(args.team_mode, VecRocoEnv.TEAM_RANDOM)
+    matchup_summary = _summarize_matchup(args.team_mode, matchup_json)
     env = VecRocoEnv(
         num_envs=args.envs,
-        team_mode=VecRocoEnv.TEAM_MIXED,
+        team_mode=team_mode_int,
         opp_mode=VecRocoEnv.OPP_RANDOM,
         seed=args.seed,
+        matchup_json=matchup_json,
     )
+
+    history_path = Path(args.history_out)
+    public_path = Path(args.public_out)
+    json_path = ROOT / "data" / "models" / "pvp_policy_value.json"
+    onnx_path = ROOT / "data" / "models" / "pvp_policy_value.onnx"
+    ckpt_dir = ROOT / "data" / "models" / "checkpoints"
+
     weights = init_weights(env.obs_dim, args.hidden, args.hidden, env.num_actions, rng)
+    resumed_from = ""
+    champ_weights: dict[str, np.ndarray] | None = None
+    if json_path.exists():
+        try:
+            loaded_w, _ = load_json_checkpoint(json_path)
+            if loaded_w["w1"].shape == (args.hidden, env.obs_dim) and loaded_w["wp"].shape[0] == env.num_actions:
+                champ_weights = loaded_w
+                if getattr(args, "resume", False):
+                    weights = {k: v.copy() for k, v in loaded_w.items()}
+                    resumed_from = json_path.name
+                    print(f"[Resume] Loaded existing weights from {json_path}", flush=True)
+        except Exception as exc:
+            print(f"[Resume] Failed to load {json_path}: {exc}", flush=True)
+
     opt = AdamOptimizer(weights, lr=args.lr)
 
     snapshot_pool: list[dict[str, np.ndarray]] = [{k: v.copy() for k, v in weights.items()}]
@@ -178,13 +368,64 @@ def train(args: argparse.Namespace) -> None:
     best_score = -1.0
     best_vs_rand = 0.0
     best_vs_heur = 0.0
+    champion_score_before = -1.0
+
+    if getattr(args, "protect_champion", False) and champ_weights is not None:
+        c_rand, _ = evaluate_vs(
+            champ_weights,
+            VecRocoEnv.OPP_RANDOM,
+            team_mode=team_mode_int,
+            matchup_json=matchup_json,
+            seed=args.seed + 101,
+        )
+        c_heur, _ = evaluate_vs(
+            champ_weights,
+            VecRocoEnv.OPP_HEURISTIC,
+            team_mode=team_mode_int,
+            matchup_json=matchup_json,
+            seed=args.seed + 202,
+        )
+        champion_score_before = 0.30 * c_rand + 0.70 * c_heur
+        print(
+            f"[Champion Baseline] vsRand={c_rand*100:.1f}% vsHeur={c_heur*100:.1f}% score={champion_score_before:.4f}",
+            flush=True,
+        )
+        if resumed_from:
+            best_score = champion_score_before
+            best_vs_rand = float(c_rand)
+            best_vs_heur = float(c_heur)
+            best_weights = {k: v.copy() for k, v in champ_weights.items()}
+
+    exp_buf: dict[str, np.ndarray] | None = None
+    exp_count = 0
+    last_bc_loss = 0.0
+    bc_weight = max(0.0, float(getattr(args, "bc_weight", 0.20)))
+    if bc_weight > 0.0 and getattr(args, "exp_buffer", ""):
+        exp_buf = load_experience_buffer(Path(args.exp_buffer), env.obs_dim, env.num_actions)
+        if exp_buf is not None:
+            exp_count = int(len(exp_buf["obs"]))
+            n_pol_samples = int(np.sum(exp_buf["pol_mask"]))
+            print(
+                f"[ExpBuffer] Loaded {exp_count} steps ({n_pol_samples} winner/draw steps), bc_weight={bc_weight:.2f}",
+                flush=True,
+            )
+            mb_exp = min(256, exp_count)
+            for _ in range(16):
+                pick = rng.integers(0, exp_count, size=mb_exp)
+                last_bc_loss, _ = bc_value_step(
+                    weights,
+                    opt,
+                    exp_buf["obs"][pick],
+                    exp_buf["mask"][pick],
+                    exp_buf["act"][pick],
+                    exp_buf["outcome"][pick],
+                    exp_buf["pol_mask"][pick],
+                    bc_weight,
+                )
+
     history: list[dict] = []
     param_count = count_params(weights)
-
-    history_path = Path(args.history_out)
-    public_path = Path(args.public_out)
-    json_path = ROOT / "data" / "models" / "pvp_policy_value.json"
-    onnx_path = ROOT / "data" / "models" / "pvp_policy_value.onnx"
+    promoted = True
 
     obs1, mask1, obs2, mask2 = env.reset()
     n_envs = args.envs
@@ -207,6 +448,15 @@ def train(args: argparse.Namespace) -> None:
             "envs": args.envs,
             "rollout_steps": args.rollout_steps,
             "lr": args.lr,
+            "team_mode": args.team_mode,
+            "matchup_summary": matchup_summary,
+            "resumed": bool(resumed_from),
+            "protect_champion": bool(getattr(args, "protect_champion", False)),
+            "champion_score_before": round(float(champion_score_before), 4) if champion_score_before >= 0 else None,
+            "promoted": promoted,
+            "exp_samples": exp_count,
+            "bc_weight": round(float(bc_weight), 3),
+            "last_bc_loss": round(float(last_bc_loss), 4),
             "obs_dim": env.obs_dim,
             "hidden": args.hidden,
             "num_actions": env.num_actions,
@@ -225,10 +475,11 @@ def train(args: argparse.Namespace) -> None:
 
     for upd in range(1, args.updates + 1):
         frac = upd / args.updates
-        if frac <= 0.25:
+        r_end, h_end = (0.10, 0.45) if resumed_from else (0.25, 0.60)
+        if frac <= r_end:
             stage_name = "Random"
             env.set_opp_mode(VecRocoEnv.OPP_RANDOM)
-        elif frac <= 0.60:
+        elif frac <= h_end:
             stage_name = "Heuristic"
             env.set_opp_mode(VecRocoEnv.OPP_HEURISTIC)
         else:
@@ -372,14 +623,40 @@ def train(args: argparse.Namespace) -> None:
                 }
                 opt.step(weights, grads)
 
+        if exp_buf is not None and bc_weight > 0.0:
+            mb_exp = min(256, exp_count)
+            pick = rng.integers(0, exp_count, size=mb_exp)
+            last_bc_loss, _ = bc_value_step(
+                weights,
+                opt,
+                exp_buf["obs"][pick],
+                exp_buf["mask"][pick],
+                exp_buf["act"][pick],
+                exp_buf["outcome"][pick],
+                exp_buf["pol_mask"][pick],
+                bc_weight,
+            )
+
         if upd % 10 == 0:
             snapshot_pool.append({k: v.copy() for k, v in weights.items()})
             if len(snapshot_pool) > 12:
                 snapshot_pool.pop(1)
 
         if upd % args.eval_interval == 0 or upd == args.updates:
-            wr_rand, n_rand = evaluate_vs(weights, VecRocoEnv.OPP_RANDOM, seed=args.seed + 101)
-            wr_heur, n_heur = evaluate_vs(weights, VecRocoEnv.OPP_HEURISTIC, seed=args.seed + 202)
+            wr_rand, n_rand = evaluate_vs(
+                weights,
+                VecRocoEnv.OPP_RANDOM,
+                team_mode=team_mode_int,
+                matchup_json=matchup_json,
+                seed=args.seed + 101,
+            )
+            wr_heur, n_heur = evaluate_vs(
+                weights,
+                VecRocoEnv.OPP_HEURISTIC,
+                team_mode=team_mode_int,
+                matchup_json=matchup_json,
+                seed=args.seed + 202,
+            )
             combo_score = 0.30 * wr_rand + 0.70 * wr_heur
             elapsed = time.perf_counter() - t_start
             sps = total_env_steps / max(elapsed, 1e-6)
@@ -411,16 +688,47 @@ def train(args: argparse.Namespace) -> None:
             write_telemetry(history_path, public_path, build_meta("running", upd, elapsed), history)
 
     env.close()
-    save_json_checkpoint(
-        best_weights,
-        json_path,
-        metadata={
-            "updates": args.updates,
-            "envs": args.envs,
-            "best_combo_score": round(best_score, 4),
-        },
-    )
-    export_mlp_onnx(best_weights, onnx_path)
+
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    ts_tag = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    ckpt_meta = {
+        "updates": args.updates,
+        "envs": args.envs,
+        "team_mode": args.team_mode,
+        "best_combo_score": round(best_score, 4),
+        "best_vs_random": round(best_vs_rand, 4),
+        "best_vs_heuristic": round(best_vs_heur, 4),
+        "resumed": bool(resumed_from),
+        "exp_samples": exp_count,
+        "saved_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    ckpt_path = ckpt_dir / f"ckpt_{ts_tag}_s{best_score:.3f}.json"
+    save_json_checkpoint(best_weights, ckpt_path, metadata=ckpt_meta)
+    old_ckpts = sorted(ckpt_dir.glob("ckpt_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for stale in old_ckpts[15:]:
+        try:
+            stale.unlink()
+        except Exception:
+            pass
+
+    if getattr(args, "protect_champion", False) and champion_score_before >= 0.0:
+        promoted = best_score >= champion_score_before - 1e-6
+    else:
+        promoted = True
+
+    if promoted or not json_path.exists():
+        save_json_checkpoint(best_weights, json_path, metadata=ckpt_meta)
+        export_mlp_onnx(best_weights, onnx_path)
+        print(
+            f"[Champion] Promoted new model -> {json_path} & {onnx_path} (score={best_score:.4f}, archive={ckpt_path.name})",
+            flush=True,
+        )
+    else:
+        print(
+            f"[Champion Guard] New score {best_score:.4f} < champion {champion_score_before:.4f}; kept existing champion model (archived={ckpt_path.name})",
+            flush=True,
+        )
+
     elapsed_final = time.perf_counter() - t_start
     write_telemetry(
         history_path,
@@ -428,7 +736,6 @@ def train(args: argparse.Namespace) -> None:
         build_meta("completed", args.updates, elapsed_final),
         history,
     )
-    print(f"Saved best model -> {json_path} & {onnx_path} (best_score={best_score:.3f})", flush=True)
 
 
 def main() -> None:
@@ -441,9 +748,19 @@ def main() -> None:
     p.add_argument("--hidden", type=int, default=128)
     p.add_argument("--lr", type=float, default=4e-4)
     p.add_argument("--eval-interval", type=int, default=15)
+    p.add_argument(
+        "--team-mode",
+        default="random",
+        choices=["random", "custom_mixed", "custom", "mixed", "meta", "mirror"],
+    )
+    p.add_argument("--matchup", default="")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--protect-champion", action="store_true")
+    p.add_argument("--exp-buffer", default=str(ROOT / "data" / "models" / "match_experience.jsonl"))
+    p.add_argument("--bc-weight", type=float, default=0.20)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--history-out", default=str(ROOT / "data" / "models" / "training_history.json"))
-    p.add_argument("--public-out", default=str(ROOT / "public" / "rl_dashboard_data.json"))
+    p.add_argument("--public-out", default=str(ROOT / "data" / "models" / "rl_dashboard_data.json"))
     args = p.parse_args()
     train(args)
 

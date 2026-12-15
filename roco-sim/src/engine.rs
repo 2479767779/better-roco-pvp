@@ -1026,7 +1026,7 @@ pub fn step(
                     )
                 };
                 let _ = (def_stat, mdef_stat);
-                let mult = if is_counter { 1.5 } else { 1.0 };
+                let mult = if is_counter { 2.5 } else { 1.0 };
                 let roll = if cfg.deterministic_roll {
                     1.0
                 } else {

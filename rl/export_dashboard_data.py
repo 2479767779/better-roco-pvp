@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ SYNC_SUMMARY = ROOT / "data" / "models" / "db_sync_summary.json"
 HISTORY_JSON = ROOT / "data" / "models" / "training_history.json"
 ONNX_PATH = ROOT / "data" / "models" / "pvp_policy_value.onnx"
 JSON_MODEL_PATH = ROOT / "data" / "models" / "pvp_policy_value.json"
-OUT_JSON = ROOT / "public" / "rl_dashboard_data.json"
+OUT_JSON = ROOT / "data" / "models" / "rl_dashboard_data.json"
 
 
 def _arena_env() -> dict[str, str]:
@@ -74,6 +75,11 @@ def parse_trace(out: str, title: str, mode: str) -> dict:
     p1_name = match_m.group(1).strip() if match_m else "P1"
     p2_name = match_m.group(2).strip() if match_m else "P2"
 
+    p1_magic = "愿力强化"
+    p2_magic = "愿力强化"
+    p1_lineup: list[str] = []
+    p2_lineup: list[str] = []
+
     turns: list[dict] = []
     current_turn: dict | None = None
     winner = "DRAW"
@@ -81,6 +87,16 @@ def parse_trace(out: str, title: str, mode: str) -> dict:
     for raw_line in out.splitlines():
         line = raw_line.strip()
         if not line:
+            continue
+        l1_m = re.match(r"P1 Lineup \[([^\]]+)\]:\s*(.+)", line)
+        if l1_m:
+            p1_magic = l1_m.group(1).strip()
+            p1_lineup = [x.strip() for x in l1_m.group(2).split("|") if x.strip()]
+            continue
+        l2_m = re.match(r"P2 Lineup \[([^\]]+)\]:\s*(.+)", line)
+        if l2_m:
+            p2_magic = l2_m.group(1).strip()
+            p2_lineup = [x.strip() for x in l2_m.group(2).split("|") if x.strip()]
             continue
         t_m = re.match(r"---\s*Turn\s+(\d+)\s*---", line)
         if t_m:
@@ -109,6 +125,10 @@ def parse_trace(out: str, title: str, mode: str) -> dict:
         "title": title,
         "p1_name": p1_name,
         "p2_name": p2_name,
+        "p1_magic": p1_magic,
+        "p2_magic": p2_magic,
+        "p1_lineup": p1_lineup,
+        "p2_lineup": p2_lineup,
         "mode": mode,
         "winner": winner,
         "total_turns": len(turns),
@@ -155,9 +175,9 @@ def main() -> None:
     benchmark_specs = [
         ("neural", "random", "random", 50, 42),
         ("neural", "heuristic", "random", 50, 42),
-        ("neural", "heuristic", "mirror", 40, 42),
         ("mcts", "heuristic", "random", 40, 42),
-        ("neural_mcts", "heuristic", "mirror", 20, 42),
+        ("neural_mcts", "heuristic", "random", 20, 42),
+        ("neural", "heuristic", "mirror", 40, 42),
         ("heuristic", "random", "random", 100, 42),
     ]
 
@@ -168,8 +188,8 @@ def main() -> None:
         benchmarks.append(parse_arena_summary(out, p1, p2, mode, games))
 
     trace_specs = [
-        ("NeuralAgent(PPO) vs HeuristicAgent · 主流天梯对局", "neural", "heuristic", "meta", 42),
-        ("ISMctsAgent vs HeuristicAgent · 蒙特卡洛树搜索对局", "mcts", "heuristic", "meta", 42),
+        ("NeuralAgent(PPO) vs HeuristicAgent · 全随机 6v6 对局", "neural", "heuristic", "random", 42),
+        ("ISMctsAgent vs HeuristicAgent · 主流天梯对局", "mcts", "heuristic", "meta", 42),
     ]
     traces = []
     for title, p1, p2, mode, seed in trace_specs:
@@ -187,7 +207,16 @@ def main() -> None:
     }
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_out = OUT_JSON.with_name(f"{OUT_JSON.name}.{os.getpid()}.tmp")
+    tmp_out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp_out, OUT_JSON)
+            break
+        except (PermissionError, OSError):
+            if attempt == 4:
+                raise
+            time.sleep(0.03)
     print(f"Exported RL dashboard report -> {OUT_JSON} ({OUT_JSON.stat().st_size / 1024.0:.1f} KB)")
 
 

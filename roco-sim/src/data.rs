@@ -3,7 +3,7 @@ use crate::math::BaseStats;
 use rand::seq::SliceRandom;
 use rand_chacha::ChaCha8Rng;
 use rusqlite::{Connection, OpenFlags};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,13 +33,29 @@ pub struct MetaSetTemplate {
     pub skills: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TeamSlotSpec {
     pub pet_name: String,
+    #[serde(default)]
     pub nature: String,
+    #[serde(default)]
     pub ivs: Vec<String>,
+    #[serde(default)]
     pub skills: Vec<String>,
+    #[serde(default)]
     pub bloodline: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CustomMatchupConfig {
+    #[serde(default)]
+    pub p1_team: Vec<TeamSlotSpec>,
+    #[serde(default)]
+    pub p2_team: Vec<TeamSlotSpec>,
+    #[serde(default)]
+    pub p1_magic: String,
+    #[serde(default)]
+    pub p2_magic: String,
 }
 
 #[derive(Debug, Clone)]
@@ -487,11 +503,15 @@ impl SimDatabase {
         ]
     }
 
+    pub fn is_placeholder_stats(s: &BaseStats) -> bool {
+        s.hp == 105 && s.atk == 95 && s.matk == 95 && s.def == 85 && s.mdef == 85 && s.spd == 95
+    }
+
     pub fn random_valid_team(&self, rng: &mut ChaCha8Rng, size: usize) -> Vec<TeamSlotSpec> {
         let mut eligible: Vec<usize> = self
             .pets
             .iter()
-            .filter(|p| p.learnset.len() >= 4)
+            .filter(|p| p.learnset.len() >= 4 && !Self::is_placeholder_stats(&p.base_stats))
             .map(|p| p.id)
             .collect();
         eligible.shuffle(rng);
@@ -556,5 +576,87 @@ impl SimDatabase {
                 }
             })
             .collect()
+    }
+
+    pub fn normalize_team_specs(&self, specs: &[TeamSlotSpec]) -> Vec<TeamSlotSpec> {
+        let mut out = Vec::with_capacity(6);
+        for spec in specs {
+            let trimmed = spec.pet_name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some(&pid) = self.pet_by_name.get(trimmed) else {
+                continue;
+            };
+            let pet = &self.pets[pid];
+            let mut valid_ids = Vec::with_capacity(4);
+            for sname in &spec.skills {
+                if let Some(&sid) = self.skill_by_name.get(sname.trim()) {
+                    if !valid_ids.contains(&sid) {
+                        valid_ids.push(sid);
+                        if valid_ids.len() >= 4 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if valid_ids.len() < 4 {
+                let filled = self.infer_likely_skills(&pet.name, &valid_ids);
+                valid_ids = filled;
+            }
+            let skills = valid_ids
+                .into_iter()
+                .map(|sid| self.skills[sid].name.clone())
+                .collect();
+            let nature = if spec.nature.trim().is_empty() {
+                "平衡".to_string()
+            } else {
+                spec.nature.trim().to_string()
+            };
+            let ivs = if spec.ivs.is_empty() {
+                vec!["hp".into(), "matk".into(), "spd".into()]
+            } else {
+                spec.ivs.iter().take(3).cloned().collect()
+            };
+            let bloodline = if spec.bloodline.trim().is_empty() {
+                pet.types.first().cloned().unwrap_or_else(|| "普通".into())
+            } else {
+                spec.bloodline.trim().to_string()
+            };
+            out.push(TeamSlotSpec {
+                pet_name: pet.name.clone(),
+                nature,
+                ivs,
+                skills,
+                bloodline,
+            });
+            if out.len() >= 6 {
+                break;
+            }
+        }
+        out
+    }
+
+    pub fn resolve_matchup(
+        &self,
+        cfg: &CustomMatchupConfig,
+        rng: &mut ChaCha8Rng,
+    ) -> (Vec<TeamSlotSpec>, Vec<TeamSlotSpec>, String, String) {
+        let mut p1 = self.normalize_team_specs(&cfg.p1_team);
+        let mut p2 = self.normalize_team_specs(&cfg.p2_team);
+        if p1.is_empty() {
+            p1 = self.random_valid_team(rng, 6);
+        }
+        if p2.is_empty() {
+            p2 = self.random_valid_team(rng, 6);
+        }
+        let norm_magic = |m: &str| -> String {
+            if m.trim() == "进化之力" {
+                "进化之力".to_string()
+            } else {
+                "愿力强化".to_string()
+            }
+        };
+        (p1, p2, norm_magic(&cfg.p1_magic), norm_magic(&cfg.p2_magic))
     }
 }

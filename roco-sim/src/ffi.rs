@@ -1,5 +1,5 @@
 use crate::agents::{Agent, HeuristicAgent, RandomAgent, SearchAgent};
-use crate::data::SimDatabase;
+use crate::data::{CustomMatchupConfig, SimDatabase};
 use crate::engine::{step, SimConfig};
 use crate::state::{Action, BattleState, Side, TurnPhase, NUM_ACTIONS, OBS_DIM};
 use rand::SeedableRng;
@@ -17,19 +17,45 @@ pub struct VecEnvHandle {
     team_mode: u32,
     opp_mode: u32,
     episode_counter: u64,
+    custom_matchup: Option<CustomMatchupConfig>,
 }
 
 fn spawn_match(
     db: &SimDatabase,
     team_mode: u32,
+    custom_matchup: Option<&CustomMatchupConfig>,
     ep_idx: u64,
     rng: &mut ChaCha8Rng,
 ) -> BattleState {
-    let effective_mode = if team_mode == 3 {
-        (ep_idx % 3) as u32
-    } else {
-        team_mode
+    let effective_mode = match team_mode {
+        3 => {
+            let m = ep_idx % 10;
+            if m < 7 {
+                2
+            } else if m < 9 {
+                1
+            } else {
+                0
+            }
+        }
+        5 => {
+            if ep_idx % 4 == 0 && custom_matchup.is_some() {
+                4
+            } else {
+                2
+            }
+        }
+        other => other,
     };
+
+    if effective_mode == 4 {
+        if let Some(cfg) = custom_matchup {
+            let (t1, t2, m1, m2) = db.resolve_matchup(cfg, rng);
+            return BattleState::new_with_magic(db, &t1, &t2, &m1, &m2)
+                .expect("Failed to create custom BattleState in FFI");
+        }
+    }
+
     let (t1, t2) = match effective_mode {
         0 => (db.default_meta_team_a(), db.default_meta_team_a()),
         1 => {
@@ -114,7 +140,7 @@ pub unsafe extern "C" fn roco_vec_new(
     let mut ep = 0u64;
     for i in 0..n {
         let mut r = ChaCha8Rng::seed_from_u64(seed.wrapping_add((i as u64 + 1) * 10007));
-        envs.push(spawn_match(&db, team_mode, ep, &mut r));
+        envs.push(spawn_match(&db, team_mode, None, ep, &mut r));
         rngs.push(r);
         ep += 1;
     }
@@ -127,6 +153,7 @@ pub unsafe extern "C" fn roco_vec_new(
         team_mode,
         opp_mode,
         episode_counter: ep,
+        custom_matchup: None,
     });
     Box::into_raw(handle)
 }
@@ -153,6 +180,34 @@ pub unsafe extern "C" fn roco_vec_set_team_mode(handle: *mut VecEnvHandle, team_
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn roco_vec_set_custom_matchup_json(
+    handle: *mut VecEnvHandle,
+    json_str: *const c_char,
+) -> i32 {
+    let Some(h) = handle.as_mut() else {
+        return 0;
+    };
+    if json_str.is_null() {
+        h.custom_matchup = None;
+        return 1;
+    }
+    let Ok(s) = CStr::from_ptr(json_str).to_str() else {
+        return 0;
+    };
+    if s.trim().is_empty() {
+        h.custom_matchup = None;
+        return 1;
+    }
+    match serde_json::from_str::<CustomMatchupConfig>(s) {
+        Ok(cfg) => {
+            h.custom_matchup = Some(cfg);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn roco_vec_reset(
     handle: *mut VecEnvHandle,
     obs_p1: *mut f32,
@@ -169,7 +224,13 @@ pub unsafe extern "C" fn roco_vec_reset(
 
     for i in 0..n {
         h.episode_counter += 1;
-        h.envs[i] = spawn_match(&h.db, h.team_mode, h.episode_counter, &mut h.rngs[i]);
+        h.envs[i] = spawn_match(
+            &h.db,
+            h.team_mode,
+            h.custom_matchup.as_ref(),
+            h.episode_counter,
+            &mut h.rngs[i],
+        );
         write_obs_and_mask(
             &h.envs[i],
             Side::P1,
@@ -262,7 +323,13 @@ pub unsafe extern "C" fn roco_vec_step(
             };
             win_slice[i] = w_code;
             h.episode_counter += 1;
-            *env = spawn_match(&h.db, h.team_mode, h.episode_counter, rng);
+            *env = spawn_match(
+                &h.db,
+                h.team_mode,
+                h.custom_matchup.as_ref(),
+                h.episode_counter,
+                rng,
+            );
         } else {
             done_slice[i] = 0;
             win_slice[i] = 0;

@@ -813,3 +813,50 @@ fn test_neural_mcts_runs_and_beats_random() {
         "NeuralMctsAgent should beat RandomAgent >=90% (got {wins}/20)"
     );
 }
+
+#[test]
+fn test_custom_matchup_and_team_magic() {
+    use crate::data::CustomMatchupConfig;
+
+    let db = SimDatabase::load_default().expect("DB load failed");
+    let mut rng = ChaCha8Rng::seed_from_u64(1234);
+
+    let cfg = CustomMatchupConfig {
+        p1_team: vec![TeamSlotSpec {
+            pet_name: "鸭吉吉".into(),
+            nature: "胆小".into(),
+            ivs: vec!["hp".into(), "matk".into(), "spd".into()],
+            skills: vec!["音波弹".into()],
+            bloodline: String::new(),
+        }],
+        p2_team: vec![],
+        p1_magic: "进化之力".into(),
+        p2_magic: "愿力强化".into(),
+    };
+
+    let (t1, t2, m1, m2) = db.resolve_matchup(&cfg, &mut rng);
+    assert_eq!(t1.len(), 1);
+    assert_eq!(t1[0].skills.len(), 4, "Missing skills should auto-complete to 4");
+    assert_eq!(t2.len(), 6, "Empty opponent side should auto-fill 6 random pets");
+    assert_eq!(m1, "进化之力");
+    assert_eq!(m2, "愿力强化");
+
+    let base_state = BattleState::new_with_magic(&db, &t1, &t2, "愿力强化", "愿力强化").unwrap();
+    let evo_state = BattleState::new_with_magic(&db, &t1, &t2, &m1, &m2).unwrap();
+    assert!(!base_state.teams[0].has_boss_bloodline);
+    assert_eq!(base_state.teams[0].wish_uses_left, 2);
+    assert!(evo_state.teams[0].has_boss_bloodline);
+    assert_eq!(evo_state.teams[0].wish_uses_left, 0);
+    assert!(evo_state.teams[0].pets[0].max_hp > base_state.teams[0].pets[0].max_hp);
+    assert!(evo_state.teams[0].pets[0].stats.matk > base_state.teams[0].pets[0].stats.matk);
+
+    // Ensure full-random sampling never picks placeholder-stat pets
+    for _ in 0..10 {
+        let rt = db.random_valid_team(&mut rng, 6);
+        assert_eq!(rt.len(), 6);
+        for slot in rt {
+            let pid = db.pet_id(&slot.pet_name).unwrap();
+            assert!(!SimDatabase::is_placeholder_stats(&db.pets[pid].base_stats));
+        }
+    }
+}
