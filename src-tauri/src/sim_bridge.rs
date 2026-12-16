@@ -90,10 +90,18 @@ impl SimRuntime {
             }
         }
 
-        let sim_nature = if is_random_nature(nature) || nature.trim().is_empty() {
+        let clean_nature = nature
+            .split('（')
+            .next()
+            .unwrap_or(nature)
+            .split('(')
+            .next()
+            .unwrap_or(nature)
+            .trim();
+        let sim_nature = if is_random_nature(nature) || clean_nature.is_empty() {
             "平衡".to_string()
         } else {
-            nature.to_string()
+            clean_nature.to_string()
         };
 
         let sim_ivs = if ivs.is_empty() {
@@ -227,7 +235,20 @@ impl SimRuntime {
             }
         }
 
-        let mut sim_state = SimBattleState::new(&self.db, &p1_specs, &p2_specs).ok()?;
+        let p1_uses_evo = effective_team
+            .slots
+            .iter()
+            .any(|s| s.is_boss_form && SimDatabase::can_use_evolution_power(&s.pet_name));
+        let p1_magic = if p1_uses_evo { "进化之力" } else { "愿力强化" };
+
+        let mut sim_state = SimBattleState::new_with_magic(
+            &self.db,
+            &p1_specs,
+            &p2_specs,
+            p1_magic,
+            "愿力强化",
+        )
+        .ok()?;
 
         // Sync live HP / Energy / Defense CD / Fainted / Exact Speed
         {
@@ -301,7 +322,7 @@ impl SimRuntime {
         let cfg = SimConfig::default();
         let agent = ISMctsAgent::new(3, 24, 3, 1.4, 0.0);
         let mut rng = ChaCha8Rng::seed_from_u64(42);
-        let (analysis, engine_label) = if let Some(net) = &self.net {
+        let (analysis, mut engine_label) = if let Some(net) = &self.net {
             (
                 agent.analyze_with_evaluator(&sim_state, Side::P1, &self.db, &cfg, net.as_ref(), &mut rng),
                 "IS-MCTS + PPO神经网络".to_string(),
@@ -313,6 +334,9 @@ impl SimRuntime {
                 "IS-MCTS 启发式推演".to_string(),
             )
         };
+        if p1_uses_evo {
+            engine_label.push_str(" · 进化之力");
+        }
 
         let active_p1 = sim_state.teams[0].active_pet();
         let top_actions = analysis

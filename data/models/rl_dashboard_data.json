@@ -1,160 +1,172 @@
 {
   "meta": {
     "status": "completed",
-    "updated_at": "2026-12-15 19:53:25",
-    "updates_completed": 120,
-    "total_updates": 120,
+    "updated_at": "2026-12-16 09:40:42",
+    "updates_completed": 160,
+    "total_updates": 160,
     "envs": 32,
     "rollout_steps": 64,
-    "lr": 0.0004,
+    "lr": 0.0003,
     "team_mode": "random",
     "matchup_summary": "全随机 6v6 vs 全随机 6v6（主力训练）",
     "resumed": true,
     "protect_champion": true,
-    "champion_score_before": 0.8727,
+    "champion_score_before": 0.8078,
     "promoted": true,
     "exp_samples": 3895,
     "bc_weight": 0.2,
-    "last_bc_loss": 0.6686,
+    "last_bc_loss": 0.7708,
     "obs_dim": 98,
     "hidden": 128,
     "num_actions": 13,
     "param_count": 30990,
-    "best_score": 0.8811,
+    "best_score": 0.831,
     "best_vs_random": 1.0,
-    "best_vs_heuristic": 0.8302,
-    "total_env_steps": 245760,
-    "elapsed_sec": 25.98,
-    "steps_per_sec": 9457.8,
+    "best_vs_heuristic": 0.7586,
+    "total_env_steps": 327680,
+    "elapsed_sec": 39.64,
+    "steps_per_sec": 8266.1,
     "onnx_bytes": 124545,
-    "json_bytes": 665289
+    "json_bytes": 664843
   },
   "history": [
     {
-      "update": 12,
+      "update": 15,
       "stage": "Random",
-      "total_steps": 24576,
+      "total_steps": 30720,
       "vs_random_wr": 1.0,
-      "vs_random_games": 48,
-      "vs_heuristic_wr": 0.4681,
-      "vs_heuristic_games": 47,
-      "value_loss": 0.0051,
-      "entropy": 0.6569,
-      "steps_per_sec": 11701.7
+      "vs_random_games": 55,
+      "vs_heuristic_wr": 0.6833,
+      "vs_heuristic_games": 60,
+      "value_loss": 0.0046,
+      "entropy": 0.584,
+      "steps_per_sec": 9320.4
     },
     {
-      "update": 24,
+      "update": 30,
       "stage": "Heuristic",
-      "total_steps": 49152,
-      "vs_random_wr": 1.0,
-      "vs_random_games": 51,
-      "vs_heuristic_wr": 0.6458,
-      "vs_heuristic_games": 48,
-      "value_loss": 0.1128,
-      "entropy": 0.7091,
-      "steps_per_sec": 11500.8
+      "total_steps": 61440,
+      "vs_random_wr": 0.9833,
+      "vs_random_games": 60,
+      "vs_heuristic_wr": 0.6939,
+      "vs_heuristic_games": 49,
+      "value_loss": 0.1072,
+      "entropy": 0.6009,
+      "steps_per_sec": 8200.2
     },
     {
-      "update": 36,
+      "update": 45,
       "stage": "Heuristic",
-      "total_steps": 73728,
-      "vs_random_wr": 0.9815,
-      "vs_random_games": 54,
-      "vs_heuristic_wr": 0.7593,
-      "vs_heuristic_games": 54,
-      "value_loss": 0.1561,
-      "entropy": 0.6553,
-      "steps_per_sec": 11426.2
-    },
-    {
-      "update": 48,
-      "stage": "Heuristic",
-      "total_steps": 98304,
+      "total_steps": 92160,
       "vs_random_wr": 1.0,
-      "vs_random_games": 50,
-      "vs_heuristic_wr": 0.6429,
+      "vs_random_games": 58,
+      "vs_heuristic_wr": 0.6607,
       "vs_heuristic_games": 56,
-      "value_loss": 0.1125,
-      "entropy": 0.6372,
-      "steps_per_sec": 11431.2
+      "value_loss": 0.1108,
+      "entropy": 0.5553,
+      "steps_per_sec": 8109.7
     },
     {
       "update": 60,
-      "stage": "SelfPlay",
+      "stage": "Heuristic",
       "total_steps": 122880,
-      "vs_random_wr": 0.9808,
-      "vs_random_games": 52,
-      "vs_heuristic_wr": 0.7547,
-      "vs_heuristic_games": 53,
-      "value_loss": 0.0948,
-      "entropy": 0.6509,
-      "steps_per_sec": 11088.6
+      "vs_random_wr": 1.0,
+      "vs_random_games": 57,
+      "vs_heuristic_wr": 0.7143,
+      "vs_heuristic_games": 56,
+      "value_loss": 0.1281,
+      "entropy": 0.5822,
+      "steps_per_sec": 8537.2
     },
     {
-      "update": 72,
+      "update": 75,
       "stage": "SelfPlay",
-      "total_steps": 147456,
+      "total_steps": 153600,
+      "vs_random_wr": 1.0,
+      "vs_random_games": 58,
+      "vs_heuristic_wr": 0.6786,
+      "vs_heuristic_games": 56,
+      "value_loss": 0.109,
+      "entropy": 0.6066,
+      "steps_per_sec": 8833.4
+    },
+    {
+      "update": 90,
+      "stage": "SelfPlay",
+      "total_steps": 184320,
       "vs_random_wr": 1.0,
       "vs_random_games": 55,
-      "vs_heuristic_wr": 0.6981,
-      "vs_heuristic_games": 53,
-      "value_loss": 0.1189,
-      "entropy": 0.6001,
-      "steps_per_sec": 10644.0
-    },
-    {
-      "update": 84,
-      "stage": "SelfPlay",
-      "total_steps": 172032,
-      "vs_random_wr": 0.9818,
-      "vs_random_games": 55,
-      "vs_heuristic_wr": 0.7455,
-      "vs_heuristic_games": 55,
-      "value_loss": 0.1291,
-      "entropy": 0.5621,
-      "steps_per_sec": 10308.1
-    },
-    {
-      "update": 96,
-      "stage": "SelfPlay",
-      "total_steps": 196608,
-      "vs_random_wr": 1.0,
-      "vs_random_games": 52,
-      "vs_heuristic_wr": 0.8302,
-      "vs_heuristic_games": 53,
-      "value_loss": 0.1145,
-      "entropy": 0.6285,
-      "steps_per_sec": 10042.4
-    },
-    {
-      "update": 108,
-      "stage": "SelfPlay",
-      "total_steps": 221184,
-      "vs_random_wr": 0.9818,
-      "vs_random_games": 55,
-      "vs_heuristic_wr": 0.6667,
+      "vs_heuristic_wr": 0.6471,
       "vs_heuristic_games": 51,
-      "value_loss": 0.1286,
-      "entropy": 0.6739,
-      "steps_per_sec": 9837.5
+      "value_loss": 0.1164,
+      "entropy": 0.634,
+      "steps_per_sec": 8781.4
+    },
+    {
+      "update": 105,
+      "stage": "SelfPlay",
+      "total_steps": 215040,
+      "vs_random_wr": 1.0,
+      "vs_random_games": 58,
+      "vs_heuristic_wr": 0.6,
+      "vs_heuristic_games": 55,
+      "value_loss": 0.1227,
+      "entropy": 0.5771,
+      "steps_per_sec": 8698.6
     },
     {
       "update": 120,
       "stage": "SelfPlay",
       "total_steps": 245760,
       "vs_random_wr": 1.0,
+      "vs_random_games": 53,
+      "vs_heuristic_wr": 0.6552,
+      "vs_heuristic_games": 58,
+      "value_loss": 0.1092,
+      "entropy": 0.5643,
+      "steps_per_sec": 8681.6
+    },
+    {
+      "update": 135,
+      "stage": "SelfPlay",
+      "total_steps": 276480,
+      "vs_random_wr": 1.0,
+      "vs_random_games": 62,
+      "vs_heuristic_wr": 0.7273,
+      "vs_heuristic_games": 55,
+      "value_loss": 0.1521,
+      "entropy": 0.4873,
+      "steps_per_sec": 8641.6
+    },
+    {
+      "update": 150,
+      "stage": "SelfPlay",
+      "total_steps": 307200,
+      "vs_random_wr": 1.0,
+      "vs_random_games": 56,
+      "vs_heuristic_wr": 0.7586,
+      "vs_heuristic_games": 58,
+      "value_loss": 0.1225,
+      "entropy": 0.4976,
+      "steps_per_sec": 8565.7
+    },
+    {
+      "update": 160,
+      "stage": "SelfPlay",
+      "total_steps": 327680,
+      "vs_random_wr": 1.0,
       "vs_random_games": 54,
-      "vs_heuristic_wr": 0.62,
-      "vs_heuristic_games": 50,
-      "value_loss": 0.1131,
-      "entropy": 0.685,
-      "steps_per_sec": 9477.4
+      "vs_heuristic_wr": 0.6226,
+      "vs_heuristic_games": 53,
+      "value_loss": 0.1462,
+      "entropy": 0.5657,
+      "steps_per_sec": 8292.5
     }
   ],
   "db_stats": {
     "total_pets": 706,
-    "real_stats_pets": 532,
-    "placeholder_pets": 174,
+    "real_stats_pets": 645,
+    "placeholder_pets": 61,
     "total_skills": 640,
     "total_learnsets": 26926,
     "learnset_pets": 555,
@@ -172,7 +184,8 @@
       "nrc_ai": 20,
       "roco_claude": 3
     },
-    "synced_at": "2026-12-15 09:11:13"
+    "synced_at": "2026-12-16 09:10:47",
+    "showdown_pets_updated": 113
   },
   "arena_benchmarks": [
     {
@@ -182,12 +195,12 @@
       "p2_name": "RandomAgent",
       "mode": "random",
       "games": 50,
-      "p1_wins": 50,
-      "p1_winrate": 100.0,
-      "p2_wins": 0,
+      "p1_wins": 49,
+      "p1_winrate": 98.0,
+      "p2_wins": 1,
       "draws": 0,
-      "avg_turns": 37.78,
-      "steps_per_sec": 26583.0
+      "avg_turns": 40.38,
+      "steps_per_sec": 27343.7
     },
     {
       "p1_kind": "neural",
@@ -196,12 +209,12 @@
       "p2_name": "HeuristicAgent",
       "mode": "random",
       "games": 50,
-      "p1_wins": 32,
-      "p1_winrate": 64.0,
-      "p2_wins": 18,
+      "p1_wins": 31,
+      "p1_winrate": 62.0,
+      "p2_wins": 19,
       "draws": 0,
-      "avg_turns": 41.6,
-      "steps_per_sec": 24724.0
+      "avg_turns": 44.72,
+      "steps_per_sec": 24192.5
     },
     {
       "p1_kind": "mcts",
@@ -210,12 +223,12 @@
       "p2_name": "HeuristicAgent",
       "mode": "random",
       "games": 40,
-      "p1_wins": 27,
-      "p1_winrate": 67.5,
-      "p2_wins": 13,
+      "p1_wins": 25,
+      "p1_winrate": 62.5,
+      "p2_wins": 15,
       "draws": 0,
-      "avg_turns": 51.33,
-      "steps_per_sec": 477.0
+      "avg_turns": 48.02,
+      "steps_per_sec": 482.8
     },
     {
       "p1_kind": "neural_mcts",
@@ -224,12 +237,12 @@
       "p2_name": "HeuristicAgent",
       "mode": "random",
       "games": 20,
-      "p1_wins": 13,
-      "p1_winrate": 65.0,
-      "p2_wins": 7,
+      "p1_wins": 14,
+      "p1_winrate": 70.0,
+      "p2_wins": 6,
       "draws": 0,
-      "avg_turns": 34.15,
-      "steps_per_sec": 78.3
+      "avg_turns": 37.35,
+      "steps_per_sec": 74.6
     },
     {
       "p1_kind": "neural",
@@ -238,12 +251,12 @@
       "p2_name": "HeuristicAgent",
       "mode": "mirror",
       "games": 40,
-      "p1_wins": 38,
-      "p1_winrate": 95.0,
-      "p2_wins": 2,
+      "p1_wins": 28,
+      "p1_winrate": 70.0,
+      "p2_wins": 12,
       "draws": 0,
-      "avg_turns": 34.4,
-      "steps_per_sec": 24976.6
+      "avg_turns": 31.5,
+      "steps_per_sec": 24895.3
     },
     {
       "p1_kind": "heuristic",
@@ -252,12 +265,12 @@
       "p2_name": "RandomAgent",
       "mode": "random",
       "games": 100,
-      "p1_wins": 87,
-      "p1_winrate": 87.0,
-      "p2_wins": 13,
+      "p1_wins": 99,
+      "p1_winrate": 99.0,
+      "p2_wins": 1,
       "draws": 0,
-      "avg_turns": 54.59,
-      "steps_per_sec": 114200.7
+      "avg_turns": 51.94,
+      "steps_per_sec": 111837.5
     }
   ],
   "traces": [
@@ -268,429 +281,442 @@
       "p1_magic": "进化之力",
       "p2_magic": "愿力强化",
       "p1_lineup": [
-        "晶石蜗（西瓜碧玺的样子）★首领(胆小)[后发制人/泥浆/冥想/镜像反射]",
-        "暗影灵面（闭眼的样子）(固执)[虹光冲击/诋毁/麻痹/引燃]",
-        "神圣狮鹫（高山地的样子）(胆小)[啄击/猛烈撞击/锐利眼神/漫反射]",
-        "月亮砣（上弦的样子）(固执)[毒针/溃烂触碰/假寐/勾魂]",
-        "花怨鳗（果壳铃的样子）(胆小)[魅惑/荆棘爪/聚盐/冥想]",
-        "鸭吉吉（燃了鸭）(保守)[见招拆招/猛烈撞击/主场优势/贪婪]"
+        "雪顶布鲁斯(平衡)[球状闪电/撕咬/热身运动/霜降]",
+        "小雪人(平衡)[冰封/透射/冰墙/借用]",
+        "月牙雪熊(爽朗)[冰雹/压扁/霜降/淤泥表皮]",
+        "秩序鱿墨(大胆)[诋毁/倾泻/取念/风墙]",
+        "水蓝蓝(爽朗)[升龙咆哮/魅惑/吓退/借用]",
+        "水灵（陪伴阿布的样子）★首领(温和)[水弹枪/拍击/泡沫幻影/吓退]"
       ],
       "p2_lineup": [
-        "炽焰狮(爽朗)[高温回火/持续高温/水泡盾/魔法增效]",
-        "寂灭骨龙(平衡)[透射/龙吼/集中/电磁偏转]",
-        "晶石蜗（烧蓝黄金的样子）(温和)[透射/天光/电磁偏转/遁地]",
-        "水蓝蓝（陪伴阿布的样子）(胆小)[气泡/反击拳/蜡质膜/泡沫幻影]",
-        "遁地鼠（储水期的样子）(平衡)[偷袭/星云漩涡/防御/热身运动]",
-        "古卷匣魔像(胆小)[垂死反击/魅惑/休息回复/水泡盾]"
+        "豆丁鱼(爽朗)[潮涌/龙之利爪/润泽/防御]",
+        "小丑豆豆(胆小)[恶能量/星星撞击/毒孢子/嗜痛]",
+        "雪豆丁(固执)[溃烂触碰/诡刺/掩护/雪球]",
+        "画间法师手(胆小)[叠势/魔能爆/应激反应/毒孢子]",
+        "炽心勇狮(固执)[碰爪/升龙咆哮/借用/蜡质膜]",
+        "闪电环(温和)[升龙咆哮/阻断/冰点/霜降]"
       ],
       "mode": "random",
       "winner": "P1",
-      "total_turns": 49,
+      "total_turns": 51,
       "turns": [
         {
           "turn": 1,
           "events": [
-            "[P2] 炽焰狮 used 魔法增效",
-            "[P1] 晶石蜗（西瓜碧玺的样子） used 后发制人",
-            "[P2] 炽焰狮 took 205 dmg from 后发制人 (HP=203)"
+            "[P1] Switch(active) -> 秩序鱿墨",
+            "[P1] 秩序鱿墨 Swift trigger -> 风墙",
+            "[P2] Switch(active) -> 炽心勇狮",
+            "[P1] 秩序鱿墨 used 风墙"
           ]
         },
         {
           "turn": 2,
           "events": [
-            "[P2] 炽焰狮 used 水泡盾 [COUNTER HIT!]",
-            "[P1] 晶石蜗（西瓜碧玺的样子） used 后发制人",
-            "[P2] 炽焰狮 took 41 dmg from 后发制人 (HP=162)"
+            "[P1] Switch(active) -> 水灵（陪伴阿布的样子）",
+            "[P2] 炽心勇狮 used 升龙咆哮",
+            "[P1] 水灵（陪伴阿布的样子） took 151 dmg from 升龙咆哮 (HP=326)"
           ]
         },
         {
           "turn": 3,
           "events": [
-            "[P2] 炽焰狮 used 魔法增效",
-            "[P1] 晶石蜗（西瓜碧玺的样子） used 后发制人",
-            "[P2] 炽焰狮 took 162 dmg from 后发制人 (HP=0)",
-            "[P2] 炽焰狮 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 水蓝蓝（陪伴阿布的样子）"
+            "[P1] 水灵（陪伴阿布的样子） used 水弹枪",
+            "[P2] 炽心勇狮 took 220 dmg from 水弹枪 (HP=234)",
+            "[P2] 炽心勇狮 used 升龙咆哮",
+            "[P1] 水灵（陪伴阿布的样子） took 136 dmg from 升龙咆哮 (HP=190)"
           ]
         },
         {
           "turn": 4,
           "events": [
-            "[P2] 水蓝蓝（陪伴阿布的样子） used WishImpact(水) [COUNTER +150%!]",
-            "[P1] 晶石蜗（西瓜碧玺的样子） took 398 dmg from 愿力冲击 (HP=37)",
-            "[P1] 晶石蜗（西瓜碧玺的样子） GatherEnergy -> ★6"
+            "[P2] 炽心勇狮 used 蜡质膜 [COUNTER HIT!]",
+            "[P1] 水灵（陪伴阿布的样子） used 水弹枪",
+            "[P2] 炽心勇狮 took 49 dmg from 水弹枪 (HP=185)"
           ]
         },
         {
           "turn": 5,
           "events": [
-            "[P2] 水蓝蓝（陪伴阿布的样子） used 气泡",
-            "[P1] 晶石蜗（西瓜碧玺的样子） took 37 dmg from 气泡 (HP=0)",
-            "[P1] 晶石蜗（西瓜碧玺的样子） FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 鸭吉吉（燃了鸭）"
+            "[P1] 水灵（陪伴阿布的样子） used 水弹枪",
+            "[P2] 炽心勇狮 took 185 dmg from 水弹枪 (HP=0)",
+            "[P2] 炽心勇狮 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 闪电环"
           ]
         },
         {
           "turn": 6,
           "events": [
-            "[P1] 鸭吉吉（燃了鸭） used 见招拆招",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 70 dmg from 见招拆招 (HP=278)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） used 气泡",
-            "[P1] 鸭吉吉（燃了鸭） took 144 dmg from 气泡 (HP=261)"
+            "[P1] 水灵（陪伴阿布的样子） used 水弹枪",
+            "[P2] 闪电环 took 177 dmg from 水弹枪 (HP=153)",
+            "[P2] 闪电环 used WishImpact(电)",
+            "[P1] 水灵（陪伴阿布的样子） took 140 dmg from 愿力冲击 (HP=50)"
           ]
         },
         {
           "turn": 7,
           "events": [
-            "[P1] 鸭吉吉（燃了鸭） used 见招拆招",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 74 dmg from 见招拆招 (HP=204)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） used WishImpact(水)",
-            "[P1] 鸭吉吉（燃了鸭） took 118 dmg from 愿力冲击 (HP=143)"
+            "[P1] 水灵（陪伴阿布的样子） used 水弹枪",
+            "[P2] 闪电环 took 153 dmg from 水弹枪 (HP=0)",
+            "[P2] 闪电环 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 豆丁鱼"
           ]
         },
         {
           "turn": 8,
           "events": [
-            "[P1] 鸭吉吉（燃了鸭） used 见招拆招",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 64 dmg from 见招拆招 (HP=140)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） GatherEnergy -> ★5"
+            "[P1] Switch(active) -> 秩序鱿墨",
+            "[P1] 秩序鱿墨 Swift trigger -> 风墙",
+            "[P1] 秩序鱿墨 used 风墙 [COUNTER HIT!]",
+            "[P2] 豆丁鱼 used 龙之利爪",
+            "[P1] 秩序鱿墨 took 58 dmg from 龙之利爪 (HP=296)"
           ]
         },
         {
           "turn": 9,
           "events": [
-            "[P1] 鸭吉吉（燃了鸭） used 见招拆招",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 70 dmg from 见招拆招 (HP=70)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） used 气泡",
-            "[P1] 鸭吉吉（燃了鸭） took 138 dmg from 气泡 (HP=5)"
+            "[P1] 秩序鱿墨 used 诋毁",
+            "[P2] 豆丁鱼 took 103 dmg from 诋毁 (HP=195)",
+            "[P2] 豆丁鱼 used 龙之利爪",
+            "[P1] 秩序鱿墨 took 108 dmg from 龙之利爪 (HP=188)"
           ]
         },
         {
           "turn": 10,
           "events": [
-            "[P1] 鸭吉吉（燃了鸭） used 猛烈撞击",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 67 dmg from 猛烈撞击 (HP=3)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） used 反击拳",
-            "[P1] 鸭吉吉（燃了鸭） took 5 dmg from 反击拳 (HP=0)",
-            "[P1] 鸭吉吉（燃了鸭） FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 月亮砣（上弦的样子）"
+            "[P1] 秩序鱿墨 used 诋毁",
+            "[P2] 豆丁鱼 took 107 dmg from 诋毁 (HP=88)",
+            "[P2] 豆丁鱼 used WishImpact(水)",
+            "[P1] 秩序鱿墨 took 72 dmg from 愿力冲击 (HP=116)"
           ]
         },
         {
           "turn": 11,
           "events": [
-            "[P1] 月亮砣（上弦的样子） used 溃烂触碰",
-            "[P2] 水蓝蓝（陪伴阿布的样子） took 3 dmg from 溃烂触碰 (HP=0)",
-            "[P2] 水蓝蓝（陪伴阿布的样子） FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 晶石蜗（烧蓝黄金的样子）"
+            "[P2] 豆丁鱼 used 防御 [COUNTER HIT!]",
+            "[P1] 秩序鱿墨 used 诋毁",
+            "[P2] 豆丁鱼 took 35 dmg from 诋毁 (HP=53)"
           ]
         },
         {
           "turn": 12,
           "events": [
-            "[P1] Switch(active) -> 花怨鳗（果壳铃的样子）",
-            "[P2] 晶石蜗（烧蓝黄金的样子） used 天光",
-            "[P1] 花怨鳗（果壳铃的样子） took 58 dmg from 天光 (HP=557)"
+            "[P1] 秩序鱿墨 GatherEnergy -> ★5",
+            "[P2] 豆丁鱼 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 13,
           "events": [
-            "[P2] 晶石蜗（烧蓝黄金的样子） used 电磁偏转 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 晶石蜗（烧蓝黄金的样子） took 54 dmg from 荆棘爪 (HP=329)"
+            "[P2] 豆丁鱼 used 防御 [COUNTER HIT!]",
+            "[P1] 秩序鱿墨 used 诋毁",
+            "[P2] 豆丁鱼 took 31 dmg from 诋毁 (HP=22)"
           ]
         },
         {
           "turn": 14,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 晶石蜗（烧蓝黄金的样子） took 170 dmg from 荆棘爪 (HP=159)",
-            "[P2] 晶石蜗（烧蓝黄金的样子） used 透射",
-            "[P1] 花怨鳗（果壳铃的样子） took 35 dmg from 透射 (HP=522)"
+            "[P1] 秩序鱿墨 used 诋毁",
+            "[P2] 豆丁鱼 took 22 dmg from 诋毁 (HP=0)",
+            "[P2] 豆丁鱼 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 小丑豆豆"
           ]
         },
         {
           "turn": 15,
           "events": [
-            "[P2] 晶石蜗（烧蓝黄金的样子） used 电磁偏转 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 晶石蜗（烧蓝黄金的样子） took 54 dmg from 荆棘爪 (HP=105)"
+            "[P1] Switch(active) -> 月牙雪熊",
+            "[P2] 小丑豆豆 used 恶能量",
+            "[P1] 月牙雪熊 took 50 dmg from 恶能量 (HP=385)"
           ]
         },
         {
           "turn": 16,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 晶石蜗（烧蓝黄金的样子） took 105 dmg from 荆棘爪 (HP=0)",
-            "[P2] 晶石蜗（烧蓝黄金的样子） FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 古卷匣魔像"
+            "[P1] 月牙雪熊 used 压扁",
+            "[P2] 小丑豆豆 took 185 dmg from 压扁 (HP=148)",
+            "[P2] 小丑豆豆 used 星星撞击",
+            "[P1] 月牙雪熊 took 68 dmg from 星星撞击 (HP=317)"
           ]
         },
         {
           "turn": 17,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 95 dmg from 魅惑 (HP=320)"
+            "[P2] 小丑豆豆 used 嗜痛 [COUNTER HIT!]",
+            "[P1] 月牙雪熊 used 压扁",
+            "[P2] 小丑豆豆 took 39 dmg from 压扁 (HP=126)"
           ]
         },
         {
           "turn": 18,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 90 dmg from 魅惑 (HP=325)"
+            "[P1] 月牙雪熊 GatherEnergy -> ★5",
+            "[P2] 小丑豆豆 used 星星撞击",
+            "[P1] 月牙雪熊 took 110 dmg from 星星撞击 (HP=207)"
           ]
         },
         {
           "turn": 19,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★5"
+            "[P2] 小丑豆豆 used 嗜痛 [COUNTER HIT!]",
+            "[P1] 月牙雪熊 used 压扁",
+            "[P2] 小丑豆豆 took 37 dmg from 压扁 (HP=123)"
           ]
         },
         {
           "turn": 20,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 89 dmg from 魅惑 (HP=326)"
+            "[P1] 月牙雪熊 GatherEnergy -> ★5",
+            "[P2] 小丑豆豆 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 21,
           "events": [
-            "[P2] 古卷匣魔像 GatherEnergy -> ★7",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 96 dmg from 魅惑 (HP=230)"
+            "[P2] 小丑豆豆 used 嗜痛 [COUNTER HIT!]",
+            "[P1] 月牙雪熊 used 压扁",
+            "[P2] 小丑豆豆 took 38 dmg from 压扁 (HP=119)"
           ]
         },
         {
           "turn": 22,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 92 dmg from 魅惑 (HP=263)"
+            "[P1] 月牙雪熊 GatherEnergy -> ★5",
+            "[P2] 小丑豆豆 used 星星撞击",
+            "[P1] 月牙雪熊 took 157 dmg from 星星撞击 (HP=50)"
           ]
         },
         {
           "turn": 23,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 94 dmg from 魅惑 (HP=294)"
+            "[P1] 月牙雪熊 used 压扁",
+            "[P2] 小丑豆豆 took 153 dmg from 压扁 (HP=0)",
+            "[P2] 小丑豆豆 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 画间法师手"
           ]
         },
         {
           "turn": 24,
           "events": [
-            "[P2] 古卷匣魔像 GatherEnergy -> ★8",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 101 dmg from 魅惑 (HP=193)"
+            "[P2] 画间法师手 used 叠势",
+            "[P1] 月牙雪熊 took 50 dmg from 叠势 (HP=0)",
+            "[P1] 月牙雪熊 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 水蓝蓝"
           ]
         },
         {
           "turn": 25,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾",
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★5"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 134 dmg from 升龙咆哮 (HP=259)"
           ]
         },
         {
           "turn": 26,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 94 dmg from 魅惑 (HP=224)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 123 dmg from 升龙咆哮 (HP=234)"
           ]
         },
         {
           "turn": 27,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 20 dmg from 魅惑 (HP=204)"
+            "[P2] 画间法师手 GatherEnergy -> ★8",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 133 dmg from 升龙咆哮 (HP=101)"
           ]
         },
         {
           "turn": 28,
           "events": [
-            "[P2] 古卷匣魔像 GatherEnergy -> ★7",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 89 dmg from 魅惑 (HP=115)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 29,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 19 dmg from 魅惑 (HP=96)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 121 dmg from 升龙咆哮 (HP=176)"
           ]
         },
         {
           "turn": 30,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 100 dmg from 魅惑 (HP=121)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 125 dmg from 升龙咆哮 (HP=149)"
           ]
         },
         {
           "turn": 31,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾",
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★5"
+            "[P2] 画间法师手 GatherEnergy -> ★7",
+            "[P1] 水蓝蓝 GatherEnergy -> ★5"
           ]
         },
         {
           "turn": 32,
           "events": [
-            "[P2] 古卷匣魔像 GatherEnergy -> ★6",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 93 dmg from 魅惑 (HP=28)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 121 dmg from 升龙咆哮 (HP=126)"
           ]
         },
         {
           "turn": 33,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 19 dmg from 魅惑 (HP=9)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 GatherEnergy -> ★7"
           ]
         },
         {
           "turn": 34,
           "events": [
-            "[P2] 古卷匣魔像 used 休息回复",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 91 dmg from 魅惑 (HP=43)"
+            "[P2] 画间法师手 GatherEnergy -> ★8",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 126 dmg from 升龙咆哮 (HP=98)"
           ]
         },
         {
           "turn": 35,
           "events": [
-            "[P2] 古卷匣魔像 used 水泡盾 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 20 dmg from 魅惑 (HP=23)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 124 dmg from 升龙咆哮 (HP=72)"
           ]
         },
         {
           "turn": 36,
           "events": [
-            "[P2] 古卷匣魔像 GatherEnergy -> ★5",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 古卷匣魔像 took 23 dmg from 魅惑 (HP=0)",
-            "[P2] 古卷匣魔像 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 寂灭骨龙"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 37,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★5",
-            "[P2] 寂灭骨龙 used 龙吼",
-            "[P1] 花怨鳗（果壳铃的样子） took 75 dmg from 龙吼 (HP=447)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 119 dmg from 升龙咆哮 (HP=149)"
           ]
         },
         {
           "turn": 38,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 97 dmg from 魅惑 (HP=280)",
-            "[P2] 寂灭骨龙 used 龙吼",
-            "[P1] 花怨鳗（果壳铃的样子） took 70 dmg from 龙吼 (HP=377)"
+            "[P2] 画间法师手 GatherEnergy -> ★7",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 118 dmg from 升龙咆哮 (HP=31)"
           ]
         },
         {
           "turn": 39,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 97 dmg from 魅惑 (HP=183)",
-            "[P2] 寂灭骨龙 used 龙吼",
-            "[P1] 花怨鳗（果壳铃的样子） took 70 dmg from 龙吼 (HP=307)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 GatherEnergy -> ★5"
           ]
         },
         {
           "turn": 40,
           "events": [
-            "[P2] 寂灭骨龙 used 集中 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 19 dmg from 魅惑 (HP=164)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 119 dmg from 升龙咆哮 (HP=108)"
           ]
         },
         {
           "turn": 41,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 89 dmg from 魅惑 (HP=75)",
-            "[P2] 寂灭骨龙 used 龙吼",
-            "[P1] 花怨鳗（果壳铃的样子） took 70 dmg from 龙吼 (HP=237)"
+            "[P2] 画间法师手 GatherEnergy -> ★8",
+            "[P1] 水蓝蓝 GatherEnergy -> ★7"
           ]
         },
         {
           "turn": 42,
           "events": [
-            "[P2] 寂灭骨龙 used 集中 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 19 dmg from 魅惑 (HP=56)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 117 dmg from 升龙咆哮 (HP=89)"
           ]
         },
         {
           "turn": 43,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★5",
-            "[P2] 寂灭骨龙 GatherEnergy -> ★7"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 130 dmg from 升龙咆哮 (HP=57)"
           ]
         },
         {
           "turn": 44,
           "events": [
-            "[P2] 寂灭骨龙 used 集中 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 17 dmg from 魅惑 (HP=39)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 45,
           "events": [
-            "[P1] 花怨鳗（果壳铃的样子） used 魅惑",
-            "[P2] 寂灭骨龙 took 39 dmg from 魅惑 (HP=0)",
-            "[P2] 寂灭骨龙 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 遁地鼠（储水期的样子）"
+            "[P2] 画间法师手 GatherEnergy -> ★7",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 125 dmg from 升龙咆哮 (HP=30)"
           ]
         },
         {
           "turn": 46,
           "events": [
-            "[P2] 遁地鼠（储水期的样子） used 热身运动",
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 遁地鼠（储水期的样子） took 179 dmg from 荆棘爪 (HP=210)"
+            "[P2] 画间法师手 used 应激反应",
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 画间法师手 took 128 dmg from 升龙咆哮 (HP=0)",
+            "[P2] 画间法师手 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 雪豆丁"
           ]
         },
         {
           "turn": 47,
           "events": [
-            "[P2] 遁地鼠（储水期的样子） used 防御",
-            "[P1] 花怨鳗（果壳铃的样子） GatherEnergy -> ★6"
+            "[P1] 水蓝蓝 GatherEnergy -> ★5",
+            "[P2] 雪豆丁 used 溃烂触碰",
+            "[P1] 水蓝蓝 took 113 dmg from 溃烂触碰 (HP=235)"
           ]
         },
         {
           "turn": 48,
           "events": [
-            "[P2] 遁地鼠（储水期的样子） used 热身运动",
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 遁地鼠（储水期的样子） took 166 dmg from 荆棘爪 (HP=44)"
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 雪豆丁 took 189 dmg from 升龙咆哮 (HP=197)",
+            "[P2] 雪豆丁 used 溃烂触碰",
+            "[P1] 水蓝蓝 took 111 dmg from 溃烂触碰 (HP=124)"
           ]
         },
         {
           "turn": 49,
           "events": [
-            "[P2] 遁地鼠（储水期的样子） used 防御 [COUNTER HIT!]",
-            "[P1] 花怨鳗（果壳铃的样子） used 荆棘爪",
-            "[P2] 遁地鼠（储水期的样子） took 44 dmg from 荆棘爪 (HP=0)",
-            "[P2] 遁地鼠（储水期的样子） FAINTED (技能击倒)",
+            "[P1] 水蓝蓝 GatherEnergy -> ★7",
+            "[P2] 雪豆丁 used 溃烂触碰",
+            "[P1] 水蓝蓝 took 99 dmg from 溃烂触碰 (HP=25)"
+          ]
+        },
+        {
+          "turn": 50,
+          "events": [
+            "[P1] 水蓝蓝 used 升龙咆哮",
+            "[P2] 雪豆丁 took 183 dmg from 升龙咆哮 (HP=14)",
+            "[P2] 雪豆丁 used 溃烂触碰",
+            "[P1] 水蓝蓝 took 25 dmg from 溃烂触碰 (HP=0)",
+            "[P1] 水蓝蓝 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 雪顶布鲁斯"
+          ]
+        },
+        {
+          "turn": 51,
+          "events": [
+            "[P2] 雪豆丁 used 掩护 [COUNTER HIT!]",
+            "[P1] 雪顶布鲁斯 used 球状闪电",
+            "[P2] 雪豆丁 took 14 dmg from 球状闪电 (HP=0)",
+            "[P2] 雪豆丁 FAINTED (技能击倒)",
             "=== WINNER: P1 ==="
           ]
         }
@@ -720,251 +746,250 @@
       ],
       "mode": "meta",
       "winner": "P2",
-      "total_turns": 38,
+      "total_turns": 35,
       "turns": [
         {
           "turn": 1,
           "events": [
-            "[P1] Switch(active) -> 贝古斯",
             "[P2] 音速犬 used 炽热冲锋",
-            "[P1] 贝古斯 took 81 dmg from 炽热冲锋 (HP=370)",
-            "[P1] 贝古斯 DoT 灼烧 (-18)"
+            "[P1] 鸭吉吉 took 195 dmg from 炽热冲锋 (HP=245)",
+            "[P1] 鸭吉吉 used 音波弹",
+            "[P2] 音速犬 took 154 dmg from 音波弹 (HP=223)",
+            "[P1] 鸭吉吉 DoT 灼烧 (-17)"
           ]
         },
         {
           "turn": 2,
           "events": [
-            "[P2] Switch(active) -> 锤头怪",
-            "[P1] 贝古斯 used WishImpact(地)",
-            "[P2] 锤头怪 took 46 dmg from 愿力冲击 (HP=354)",
-            "[P1] 贝古斯 DoT 灼烧 (-9)"
+            "[P1] Switch(active) -> 贝古斯",
+            "[P2] 音速犬 used 炽热冲锋",
+            "[P1] 贝古斯 took 72 dmg from 炽热冲锋 (HP=379)",
+            "[P1] 贝古斯 DoT 灼烧 (-18)"
           ]
         },
         {
           "turn": 3,
           "events": [
-            "[P1] Switch(active) -> 烈火战神",
-            "[P2] 锤头怪 used WishImpact(武)",
-            "[P1] 烈火战神 took 141 dmg from 愿力冲击 (HP=264)"
+            "[P2] Switch(active) -> 锤头怪",
+            "[P1] 贝古斯 used WishImpact(地)",
+            "[P2] 锤头怪 took 43 dmg from 愿力冲击 (HP=357)",
+            "[P1] 贝古斯 DoT 灼烧 (-9)"
           ]
         },
         {
           "turn": 4,
           "events": [
-            "[P2] Switch(active) -> 海枝枝",
-            "[P1] 烈火战神 used 爆裂火球",
-            "[P2] 海枝枝 took 152 dmg from 爆裂火球 (HP=229)",
-            "[P2] 海枝枝 DoT 灼烧 (-7)"
+            "[P1] Switch(active) -> 烈火战神",
+            "[P2] 锤头怪 used WishImpact(武)",
+            "[P1] 烈火战神 took 155 dmg from 愿力冲击 (HP=250)"
           ]
         },
         {
           "turn": 5,
           "events": [
-            "[P1] Switch(active) -> 星光熠熠",
-            "[P2] 海枝枝 used 水柱喷射",
-            "[P1] 星光熠熠 took 159 dmg from 水柱喷射 (HP=212)"
+            "[P2] Switch(active) -> 海枝枝",
+            "[P1] 烈火战神 used 爆裂火球",
+            "[P2] 海枝枝 took 163 dmg from 爆裂火球 (HP=218)",
+            "[P2] 海枝枝 DoT 灼烧 (-7)"
           ]
         },
         {
           "turn": 6,
           "events": [
-            "[P2] Switch(active) -> 丽莎布布",
-            "[P1] 星光熠熠 used 雷暴",
-            "[P2] 丽莎布布 took 70 dmg from 雷暴 (HP=358)"
+            "[P1] Switch(active) -> 星光熠熠",
+            "[P2] 海枝枝 used 水柱喷射",
+            "[P1] 星光熠熠 took 154 dmg from 水柱喷射 (HP=217)"
           ]
         },
         {
           "turn": 7,
           "events": [
-            "[P1] Switch(active) -> 烈火战神",
-            "[P2] 丽莎布布 used 光能聚集",
-            "[P1] 烈火战神 took 65 dmg from 光能聚集 (HP=199)"
+            "[P2] Switch(active) -> 丽莎布布",
+            "[P1] 星光熠熠 used 雷暴",
+            "[P2] 丽莎布布 took 63 dmg from 雷暴 (HP=365)"
           ]
         },
         {
           "turn": 8,
           "events": [
-            "[P2] Switch(active) -> 海枝枝",
-            "[P1] 烈火战神 used 爆裂火球",
-            "[P2] 海枝枝 took 157 dmg from 爆裂火球 (HP=65)",
-            "[P2] 海枝枝 DoT 灼烧 (-7)"
+            "[P1] Switch(active) -> 烈火战神",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 烈火战神 took 65 dmg from 光能聚集 (HP=185)"
           ]
         },
         {
           "turn": 9,
           "events": [
-            "[P1] Switch(active) -> 卡瓦重",
-            "[P2] 海枝枝 used 水柱喷射",
-            "[P1] 卡瓦重 took 56 dmg from 水柱喷射 (HP=361)"
+            "[P2] Switch(active) -> 海枝枝",
+            "[P1] 烈火战神 used 爆裂火球",
+            "[P2] 海枝枝 took 164 dmg from 爆裂火球 (HP=47)",
+            "[P2] 海枝枝 DoT 灼烧 (-7)"
           ]
         },
         {
           "turn": 10,
           "events": [
-            "[P2] 海枝枝 used 泡沫幻影 [COUNTER HIT!]",
-            "[P2] Switch(forced) -> 音速犬",
-            "[P1] 卡瓦重 used WishImpact(水)",
-            "[P2] 音速犬 took 40 dmg from 愿力冲击 (HP=337)"
+            "[P1] Switch(active) -> 卡瓦重",
+            "[P2] 海枝枝 used 水柱喷射",
+            "[P1] 卡瓦重 took 53 dmg from 水柱喷射 (HP=364)"
           ]
         },
         {
           "turn": 11,
           "events": [
-            "[P2] 音速犬 used WishImpact(火)",
-            "[P1] 卡瓦重 took 88 dmg from 愿力冲击 (HP=273)",
-            "[P1] 卡瓦重 used 水柱喷射",
-            "[P2] 音速犬 took 186 dmg from 水柱喷射 (HP=151)"
+            "[P2] 海枝枝 used 泡沫幻影 [COUNTER HIT!]",
+            "[P2] Switch(forced) -> 音速犬",
+            "[P1] 卡瓦重 used WishImpact(水)",
+            "[P2] 音速犬 took 39 dmg from 愿力冲击 (HP=184)"
           ]
         },
         {
           "turn": 12,
           "events": [
-            "[P2] 音速犬 used 固守反击 [COUNTER HIT!]",
+            "[P2] 音速犬 used WishImpact(火)",
+            "[P1] 卡瓦重 took 86 dmg from 愿力冲击 (HP=278)",
             "[P1] 卡瓦重 used 水柱喷射",
-            "[P2] 音速犬 took 52 dmg from 水柱喷射 (HP=99)"
-          ]
-        },
-        {
-          "turn": 13,
-          "events": [
-            "[P2] 音速犬 GatherEnergy -> ★8",
-            "[P1] 卡瓦重 used 水柱喷射",
-            "[P2] 音速犬 took 99 dmg from 水柱喷射 (HP=0)",
+            "[P2] 音速犬 took 184 dmg from 水柱喷射 (HP=0)",
             "[P2] 音速犬 FAINTED (技能击倒)",
             "[P2] Switch(forced) -> 奇丽花"
           ]
         },
         {
-          "turn": 14,
+          "turn": 13,
           "events": [
             "[P2] 奇丽花 used 光能聚集",
-            "[P1] 卡瓦重 took 204 dmg from 光能聚集 (HP=69)",
-            "[P1] 卡瓦重 GatherEnergy -> ★7"
+            "[P1] 卡瓦重 took 197 dmg from 光能聚集 (HP=81)",
+            "[P1] 卡瓦重 used 冰霜利爪",
+            "[P2] 奇丽花 took 230 dmg from 冰霜利爪 (HP=164)"
+          ]
+        },
+        {
+          "turn": 14,
+          "events": [
+            "[P1] Switch(active) -> 恶魔狼",
+            "[P2] 奇丽花 used 光能聚集",
+            "[P1] 恶魔狼 took 202 dmg from 光能聚集 (HP=182)"
           ]
         },
         {
           "turn": 15,
           "events": [
-            "[P1] Switch(active) -> 鸭吉吉",
-            "[P2] 奇丽花 used 光能聚集",
-            "[P1] 鸭吉吉 took 125 dmg from 光能聚集 (HP=315)"
+            "[P1] 恶魔狼 used 冰霜利爪",
+            "[P2] 奇丽花 took 164 dmg from 冰霜利爪 (HP=0)",
+            "[P2] 奇丽花 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 锤头怪"
           ]
         },
         {
           "turn": 16,
           "events": [
-            "[P1] 鸭吉吉 used 热身运动",
-            "[P2] 奇丽花 used 光能聚集",
-            "[P1] 鸭吉吉 took 178 dmg from 光能聚集 (HP=137)"
+            "[P2] 锤头怪 used 截拳 [COUNTER HIT!]",
+            "[P1] 恶魔狼 took 182 dmg from 截拳 (HP=0)",
+            "[P1] 恶魔狼 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 烈火战神"
           ]
         },
         {
           "turn": 17,
           "events": [
-            "[P1] 鸭吉吉 used 音波弹",
-            "[P2] 奇丽花 took 369 dmg from 音波弹 (HP=25)",
-            "[P2] 奇丽花 used 光能聚集",
-            "[P1] 鸭吉吉 took 137 dmg from 光能聚集 (HP=0)",
-            "[P1] 鸭吉吉 FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 烈火战神"
-          ]
-        },
-        {
-          "turn": 18,
-          "events": [
             "[P1] 烈火战神 used 爆裂火球",
-            "[P2] 奇丽花 took 25 dmg from 爆裂火球 (HP=0)",
-            "[P2] 奇丽花 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 海枝枝"
-          ]
-        },
-        {
-          "turn": 19,
-          "events": [
-            "[P1] Switch(active) -> 恶魔狼",
-            "[P2] 海枝枝 used 水柱喷射",
-            "[P1] 恶魔狼 took 84 dmg from 水柱喷射 (HP=300)"
-          ]
-        },
-        {
-          "turn": 20,
-          "events": [
-            "[P2] 海枝枝 used 泡沫幻影 [COUNTER HIT!]",
-            "[P2] Switch(forced) -> 丽莎布布",
-            "[P1] 恶魔狼 used 冰霜利爪",
-            "[P2] 丽莎布布 took 63 dmg from 冰霜利爪 (HP=337)"
-          ]
-        },
-        {
-          "turn": 21,
-          "events": [
-            "[P2] Switch(active) -> 锤头怪",
-            "[P1] 恶魔狼 used 冰霜利爪",
-            "[P2] 锤头怪 took 71 dmg from 冰霜利爪 (HP=283)"
-          ]
-        },
-        {
-          "turn": 22,
-          "events": [
-            "[P2] 锤头怪 used 截拳 [COUNTER HIT!]",
-            "[P1] 恶魔狼 took 300 dmg from 截拳 (HP=0)",
-            "[P1] 恶魔狼 FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 星光熠熠"
-          ]
-        },
-        {
-          "turn": 23,
-          "events": [
-            "[P1] 星光熠熠 used 雷暴",
-            "[P2] 锤头怪 took 228 dmg from 雷暴 (HP=55)",
-            "[P2] 锤头怪 used 鸣沙陷阱",
-            "[P1] 星光熠熠 took 212 dmg from 鸣沙陷阱 (HP=0)",
-            "[P1] 星光熠熠 FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 烈火战神"
-          ]
-        },
-        {
-          "turn": 24,
-          "events": [
-            "[P1] 烈火战神 GatherEnergy -> ★6",
-            "[P2] 锤头怪 used 飞踢",
-            "[P1] 烈火战神 took 172 dmg from 飞踢 (HP=27)"
-          ]
-        },
-        {
-          "turn": 25,
-          "events": [
-            "[P1] 烈火战神 used 爆裂火球",
-            "[P2] 锤头怪 took 55 dmg from 爆裂火球 (HP=0)",
+            "[P2] 锤头怪 took 357 dmg from 爆裂火球 (HP=0)",
             "[P2] 锤头怪 FAINTED (技能击倒)",
             "[P2] Switch(forced) -> 海枝枝"
           ]
         },
         {
+          "turn": 18,
+          "events": [
+            "[P2] 海枝枝 used 水柱喷射",
+            "[P1] 烈火战神 took 185 dmg from 水柱喷射 (HP=0)",
+            "[P1] 烈火战神 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 星光熠熠"
+          ]
+        },
+        {
+          "turn": 19,
+          "events": [
+            "[P2] Switch(active) -> 丽莎布布",
+            "[P1] 星光熠熠 used 雷暴",
+            "[P2] 丽莎布布 took 67 dmg from 雷暴 (HP=340)"
+          ]
+        },
+        {
+          "turn": 20,
+          "events": [
+            "[P1] Switch(active) -> 鸭吉吉",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 鸭吉吉 took 106 dmg from 光能聚集 (HP=122)"
+          ]
+        },
+        {
+          "turn": 21,
+          "events": [
+            "[P1] 鸭吉吉 used 羽翼庇护 [COUNTER HIT!]",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 鸭吉吉 took 43 dmg from 光能聚集 (HP=79)"
+          ]
+        },
+        {
+          "turn": 22,
+          "events": [
+            "[P1] Switch(active) -> 贝古斯",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 贝古斯 took 230 dmg from 光能聚集 (HP=122)"
+          ]
+        },
+        {
+          "turn": 23,
+          "events": [
+            "[P1] 贝古斯 used 固守反击 [COUNTER HIT!]",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 贝古斯 took 73 dmg from 光能聚集 (HP=49)"
+          ]
+        },
+        {
+          "turn": 24,
+          "events": [
+            "[P1] Switch(active) -> 鸭吉吉",
+            "[P2] 丽莎布布 GatherEnergy -> ★5"
+          ]
+        },
+        {
+          "turn": 25,
+          "events": [
+            "[P1] 鸭吉吉 used 羽翼庇护 [COUNTER HIT!]",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 鸭吉吉 took 75 dmg from 光能聚集 (HP=4)"
+          ]
+        },
+        {
           "turn": 26,
           "events": [
-            "[P2] 海枝枝 GatherEnergy -> ★5",
-            "[P1] 烈火战神 used 爆裂火球",
-            "[P2] 海枝枝 took 58 dmg from 爆裂火球 (HP=0)",
-            "[P2] 海枝枝 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 古卷执政官"
+            "[P1] 鸭吉吉 used 音波弹",
+            "[P2] 丽莎布布 took 262 dmg from 音波弹 (HP=166)",
+            "[P2] 丽莎布布 used 光能聚集",
+            "[P1] 鸭吉吉 took 4 dmg from 光能聚集 (HP=0)",
+            "[P1] 鸭吉吉 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 卡瓦重"
           ]
         },
         {
           "turn": 27,
           "events": [
-            "[P1] Switch(active) -> 贝古斯",
-            "[P2] 古卷执政官 used 星陨降临",
-            "[P1] 贝古斯 took 64 dmg from 星陨降临 (HP=279)"
+            "[P2] 丽莎布布 GatherEnergy -> ★6",
+            "[P1] 卡瓦重 used 冰霜利爪",
+            "[P2] 丽莎布布 took 187 dmg from 冰霜利爪 (HP=0)",
+            "[P2] 丽莎布布 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 古卷执政官"
           ]
         },
         {
           "turn": 28,
           "events": [
             "[P2] 古卷执政官 used 星陨降临",
-            "[P1] 贝古斯 took 63 dmg from 星陨降临 (HP=216)",
-            "[P1] 贝古斯 used 当头棒喝",
-            "[P2] 古卷执政官 took 97 dmg from 当头棒喝 (HP=304)"
+            "[P1] 卡瓦重 took 81 dmg from 星陨降临 (HP=0)",
+            "[P1] 卡瓦重 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 贝古斯"
           ]
         },
         {
@@ -972,90 +997,63 @@
           "events": [
             "[P1] 贝古斯 used 固守反击 [COUNTER HIT!]",
             "[P2] 古卷执政官 used 星陨降临",
-            "[P1] 贝古斯 took 17 dmg from 星陨降临 (HP=199)"
+            "[P1] 贝古斯 took 18 dmg from 星陨降临 (HP=31)"
           ]
         },
         {
           "turn": 30,
           "events": [
-            "[P2] 古卷执政官 GatherEnergy -> ★6",
-            "[P1] 贝古斯 used 当头棒喝",
-            "[P2] 古卷执政官 took 128 dmg from 当头棒喝 (HP=176)"
+            "[P2] 古卷执政官 used 星陨降临",
+            "[P1] 贝古斯 took 31 dmg from 星陨降临 (HP=0)",
+            "[P1] 贝古斯 FAINTED (技能击倒)",
+            "[P1] Switch(forced) -> 星光熠熠"
           ]
         },
         {
           "turn": 31,
           "events": [
-            "[P2] 古卷执政官 used 无畏之心",
-            "[P1] 贝古斯 GatherEnergy -> ★5"
+            "[P1] 星光熠熠 used 雷暴",
+            "[P2] 古卷执政官 took 188 dmg from 雷暴 (HP=213)",
+            "[P2] 古卷执政官 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 32,
           "events": [
-            "[P2] 古卷执政官 GatherEnergy -> ★6",
-            "[P1] 贝古斯 used 当头棒喝",
-            "[P2] 古卷执政官 took 140 dmg from 当头棒喝 (HP=36)"
+            "[P1] 星光熠熠 GatherEnergy -> ★6",
+            "[P2] 古卷执政官 used 无畏之心"
           ]
         },
         {
           "turn": 33,
           "events": [
-            "[P2] 古卷执政官 used 星陨降临",
-            "[P1] 贝古斯 took 62 dmg from 星陨降临 (HP=137)",
-            "[P1] 贝古斯 GatherEnergy -> ★7"
+            "[P1] 星光熠熠 used 雷暴",
+            "[P2] 古卷执政官 took 198 dmg from 雷暴 (HP=15)",
+            "[P2] 古卷执政官 GatherEnergy -> ★6"
           ]
         },
         {
           "turn": 34,
           "events": [
-            "[P1] 贝古斯 used 固守反击",
-            "[P2] 古卷执政官 GatherEnergy -> ★8"
+            "[P1] 星光熠熠 used 雷暴",
+            "[P2] 古卷执政官 took 15 dmg from 雷暴 (HP=0)",
+            "[P2] 古卷执政官 FAINTED (技能击倒)",
+            "[P2] Switch(forced) -> 海枝枝"
           ]
         },
         {
           "turn": 35,
           "events": [
-            "[P2] 古卷执政官 used 星陨降临",
-            "[P1] 贝古斯 took 61 dmg from 星陨降临 (HP=76)",
-            "[P1] 贝古斯 used 当头棒喝",
-            "[P2] 古卷执政官 took 36 dmg from 当头棒喝 (HP=0)",
-            "[P2] 古卷执政官 FAINTED (技能击倒)",
-            "[P2] Switch(forced) -> 丽莎布布"
-          ]
-        },
-        {
-          "turn": 36,
-          "events": [
-            "[P1] 贝古斯 used 固守反击 [COUNTER HIT!]",
-            "[P2] 丽莎布布 used 光能聚集",
-            "[P1] 贝古斯 took 39 dmg from 光能聚集 (HP=37)",
-            "[P1] 贝古斯 took 856 dmg from 星陨引爆(20层) (HP=0)",
-            "[P1] 贝古斯 FAINTED (星陨引爆)",
-            "[P1] Switch(forced) -> 烈火战神"
-          ]
-        },
-        {
-          "turn": 37,
-          "events": [
-            "[P1] 烈火战神 GatherEnergy -> ★5",
-            "[P2] 丽莎布布 used 光能聚集",
-            "[P1] 烈火战神 took 27 dmg from 光能聚集 (HP=0)",
-            "[P1] 烈火战神 FAINTED (技能击倒)",
-            "[P1] Switch(forced) -> 卡瓦重"
-          ]
-        },
-        {
-          "turn": 38,
-          "events": [
-            "[P2] 丽莎布布 used 光能聚集",
-            "[P1] 卡瓦重 took 69 dmg from 光能聚集 (HP=0)",
-            "[P1] 卡瓦重 FAINTED (技能击倒)",
+            "[P1] 星光熠熠 GatherEnergy -> ★5",
+            "[P2] 海枝枝 used 水柱喷射",
+            "[P1] 星光熠熠 took 159 dmg from 水柱喷射 (HP=58)",
+            "[P1] 星光熠熠 took 408 dmg from 星陨引爆(12层) (HP=0)",
+            "[P1] 星光熠熠 FAINTED (星陨引爆)",
             "=== WINNER: P2 ==="
           ]
         }
       ]
     }
   ],
-  "generated_at": "2026-12-15 19:53:42"
+  "generated_at": "2026-12-16 09:41:08"
 }

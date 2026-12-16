@@ -1,7 +1,7 @@
 {
   "total_pets": 706,
-  "real_stats_pets": 532,
-  "placeholder_pets": 174,
+  "real_stats_pets": 645,
+  "placeholder_pets": 61,
   "total_skills": 640,
   "total_learnsets": 26926,
   "learnset_pets": 555,
@@ -19,5 +19,6 @@
     "nrc_ai": 20,
     "roco_claude": 3
   },
-  "synced_at": "2026-12-15 09:11:13"
+  "synced_at": "2026-12-16 09:10:47",
+  "showdown_pets_updated": 113
 }

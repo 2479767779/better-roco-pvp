@@ -22,6 +22,8 @@ DEFAULT_TYPE_CHART = ROOT / "data" / "type_chart.json"
 DEFAULT_SUMMARY = ROOT / "data" / "models" / "db_sync_summary.json"
 POKEMON_URL = "https://zyx20180209.github.io/roco-claude/data/raw/pokemon.json"
 SKILLS_URL = "https://zyx20180209.github.io/roco-claude/data/raw/skills.json"
+SHOWDOWN_PAGE_URL = "https://roco-showdown.com/rocoshowdown"
+SHOWDOWN_FALLBACK_URL = "https://roco-showdown.com/rocoshowdown/data/pet-runtime-72a3173818f2.json"
 
 TYPE_ALIASES = {
     "地面": "地",
@@ -125,7 +127,98 @@ def fetch_json_with_retry(url: str, max_retries: int = 4) -> object | None:
     return None
 
 
-def write_summary(cur: sqlite3.Cursor, summary_path: Path) -> dict:
+def fetch_text_with_retry(url: str, max_retries: int = 3) -> str | None:
+    delays = [1.5, 3.0, 5.0]
+    for attempt in range(max_retries):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return resp.read().decode("utf-8", errors="ignore")
+        except Exception as exc:
+            print(f"Fetch text attempt {attempt + 1}/{max_retries} failed for {url}: {exc}")
+            if attempt + 1 < max_retries:
+                time.sleep(delays[attempt])
+    return None
+
+
+def sync_roco_showdown_placeholders(conn: sqlite3.Connection) -> dict:
+    """Enrich placeholder pets in DB using verified Roco Showdown runtime stats."""
+    cur = conn.cursor()
+    runtime_url = SHOWDOWN_FALLBACK_URL
+    html = fetch_text_with_retry(SHOWDOWN_PAGE_URL)
+    if html:
+        m = re.search(r"/rocoshowdown/data/pet-runtime-[^\"'\\\s]+\.json", html)
+        if m:
+            runtime_url = "https://roco-showdown.com" + m.group(0)
+
+    data = fetch_json_with_retry(runtime_url)
+    if not isinstance(data, dict):
+        return {
+            "showdown_url": runtime_url,
+            "showdown_pets_updated": 0,
+            "error": "unreachable",
+        }
+
+    by_name: dict[str, dict] = {}
+    for v in data.values():
+        if isinstance(v, dict) and v.get("name"):
+            by_name[str(v["name"]).strip()] = v
+
+    placeholders = cur.execute(
+        "SELECT name, notes FROM pets WHERE hp=105 AND atk=95 AND matk=95 AND def=85 AND mdef=85 AND spd=95"
+    ).fetchall()
+
+    updated = 0
+    for name, notes in placeholders:
+        hit = by_name.get(name) or by_name.get(base_form_name(name))
+        if not hit:
+            continue
+        try:
+            vals = [
+                int(hit["hp_max_race"]),
+                int(hit["phy_attack_race"]),
+                int(hit["spe_attack_race"]),
+                int(hit["phy_defence_race"]),
+                int(hit["spe_defence_race"]),
+                int(hit["speed_race"]),
+            ]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(v > 0 for v in vals):
+            continue
+
+        new_notes = notes or ""
+        if "种族值采用标准PVP基准估算" in new_notes:
+            new_notes = new_notes.replace("种族值采用标准PVP基准估算", "种族值同步自 Roco Showdown")
+        elif "Roco Showdown" not in new_notes:
+            new_notes = (new_notes + " · 种族值同步自 Roco Showdown").strip(" ·")
+
+        cur.execute(
+            """
+            UPDATE pets
+            SET hp = ?, atk = ?, matk = ?, def = ?, mdef = ?, spd = ?, notes = ?
+            WHERE name = ?
+            """,
+            (*vals, new_notes, name),
+        )
+        updated += cur.rowcount
+
+    conn.commit()
+    total_pets = cur.execute("SELECT COUNT(*) FROM pets").fetchone()[0]
+    placeholder_after = cur.execute(
+        "SELECT COUNT(*) FROM pets WHERE hp=105 AND atk=95 AND matk=95 AND def=85 AND mdef=85 AND spd=95"
+    ).fetchone()[0]
+    return {
+        "showdown_url": runtime_url,
+        "showdown_pets_updated": updated,
+        "real_stat_pets_after": total_pets - placeholder_after,
+    }
+
+
+def write_summary(cur: sqlite3.Cursor, summary_path: Path, extra: dict | None = None) -> dict:
     total_pets = cur.execute("SELECT COUNT(*) FROM pets").fetchone()[0]
     placeholder_pets = cur.execute(
         "SELECT COUNT(*) FROM pets WHERE hp=105 AND atk=95 AND matk=95 AND def=85 AND mdef=85 AND spd=95"
@@ -150,6 +243,8 @@ def write_summary(cur: sqlite3.Cursor, summary_path: Path) -> dict:
         "skills_by_source": skills_by_source,
         "synced_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
+    if extra:
+        summary.update(extra)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
@@ -160,12 +255,24 @@ def main() -> int:
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to roco_world.db")
     parser.add_argument("--local-dir", help="Optional local folder with pokemon.json and skills.json")
     parser.add_argument("--summary-out", default=str(DEFAULT_SUMMARY), help="Output summary JSON path")
+    parser.add_argument("--showdown-only", action="store_true", help="Only sync placeholder stats from roco-showdown.com")
+    parser.add_argument("--skip-showdown", action="store_true", help="Skip roco-showdown.com placeholder sync")
     args = parser.parse_args()
 
     db_path = Path(args.db)
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
         return 1
+
+    if args.showdown_only:
+        conn = sqlite3.connect(str(db_path))
+        cur = conn.cursor()
+        sd_info = sync_roco_showdown_placeholders(conn)
+        summary = write_summary(cur, Path(args.summary_out), {"showdown_pets_updated": sd_info.get("showdown_pets_updated", 0)})
+        conn.close()
+        print("Synced roco-showdown:", json.dumps(sd_info, ensure_ascii=False))
+        print("DB Summary:", json.dumps(summary, ensure_ascii=False))
+        return 0
 
     valid_types: set[str] = set()
     if DEFAULT_TYPE_CHART.exists():
@@ -343,7 +450,14 @@ def main() -> int:
                 added_links += cur.rowcount
 
     conn.commit()
-    summary = write_summary(cur, Path(args.summary_out))
+    sd_info = {}
+    if not args.skip_showdown:
+        sd_info = sync_roco_showdown_placeholders(conn)
+    summary = write_summary(
+        cur,
+        Path(args.summary_out),
+        {"showdown_pets_updated": sd_info.get("showdown_pets_updated", 0)} if sd_info else None,
+    )
     conn.close()
 
     print(

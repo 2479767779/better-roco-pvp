@@ -1013,3 +1013,71 @@ fn test_s5_meta_teams_valid_in_kb() {
         }
     }
 }
+
+#[test]
+fn test_sim_bridge_evolution_power_and_boss_form() {
+    let root = resolve_project_root();
+    let data_dir = root.join("data");
+    let kb = KnowledgeBase::load_from_dir(&data_dir).unwrap();
+    let sim = SimRuntime::load(&data_dir).expect("SimRuntime should load DB + PPO net");
+    let rois: RoiConfig = serde_json::from_str(
+        &std::fs::read_to_string(root.join("config").join("rois_16_9.json")).unwrap(),
+    )
+    .unwrap();
+
+    let mut evo_team = default_user_team();
+    if let Some(slot) = evo_team.slots.iter_mut().find(|s| s.pet_name == "鸭吉吉") {
+        slot.is_boss_form = true;
+    }
+
+    let state = BattleState {
+        scene: BattleScene::BattleTurnReady,
+        self_unit: UnitState {
+            raw_name: "鸭吉吉".into(),
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: Some(403),
+            hp_max: Some(403),
+            hp_percent: Some(100.0),
+            energy: Some(10),
+            energy_max: Some(10),
+        },
+        enemy_unit: UnitState {
+            raw_name: "鸭吉吉".into(),
+            name: "鸭吉吉".into(),
+            level: 60,
+            hp_current: None,
+            hp_max: None,
+            hp_percent: Some(100.0),
+            energy: Some(10),
+            energy_max: Some(10),
+        },
+        self_skills: vec![SkillSlotState {
+            slot: 1,
+            raw_name: "音波弹".into(),
+            name: "音波弹".into(),
+            cost: Some(1),
+            live_power: Some(112),
+            raw_power: "112".into(),
+        }],
+        ..Default::default()
+    };
+
+    let (advice, _) = TacticalAdvisor::analyze(&kb, &state, &rois, Some(&evo_team), Some(&sim));
+    assert!(advice.wish_impact.is_none(), "进化之力队伍不应显示愿力冲击预览");
+    let sim_advice = advice.sim_advice.expect("sim_advice missing");
+    assert!(sim_advice.engine_label.contains("进化之力"));
+    assert!(
+        sim_advice.top_actions.iter().all(|a| a.action_kind != "wish"),
+        "进化之力队伍不应推荐愿力冲击: {:?}",
+        sim_advice.top_actions
+    );
+
+    // Non-boss pet with is_boss_form=true must safely fall back to 愿力强化
+    let mut non_boss_team = default_user_team();
+    for s in &mut non_boss_team.slots {
+        s.is_boss_form = s.pet_name == "卡瓦重";
+    }
+    let (fb_advice, _) = TacticalAdvisor::analyze(&kb, &state, &rois, Some(&non_boss_team), Some(&sim));
+    assert!(fb_advice.wish_impact.is_some(), "非首领宠应安全回退为愿力强化");
+}

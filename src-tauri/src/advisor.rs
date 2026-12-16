@@ -538,16 +538,33 @@ impl TacticalAdvisor {
             .or_else(|| self_pet.types.first().cloned())
             .unwrap_or_else(|| "普通".to_string());
 
-        let mut wish_impact = Self::compute_wish_impact_preview(
-            kb,
-            &self_pet,
-            &enemy_pet,
-            &wish_bloodline,
-            level,
-            &self_stats,
-            &enemy_stats,
-            enemy_hp_cur,
-        );
+        let p1_uses_evo = user_team
+            .map(|t| {
+                t.slots.iter().any(|s| {
+                    s.is_boss_form
+                        && roco_sim::data::SimDatabase::can_use_evolution_power(&s.pet_name)
+                })
+            })
+            .unwrap_or(false);
+
+        let mut wish_impact = if p1_uses_evo {
+            tactical_notes.insert(
+                0,
+                "⚡ 当前阵容启用「进化之力」首领血脉（不可使用愿力冲击）".to_string(),
+            );
+            None
+        } else {
+            Self::compute_wish_impact_preview(
+                kb,
+                &self_pet,
+                &enemy_pet,
+                &wish_bloodline,
+                level,
+                &self_stats,
+                &enemy_stats,
+                enemy_hp_cur,
+            )
+        };
 
         let fallback_team = UserTeamConfig {
             team_name: "单宠即时推演".to_string(),

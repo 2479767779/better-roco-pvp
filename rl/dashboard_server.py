@@ -26,6 +26,7 @@ TRAIN_SCRIPT = ROOT / "rl" / "train_ppo.py"
 EXPORT_SCRIPT = ROOT / "rl" / "export_dashboard_data.py"
 DB_PATH = ROOT / "data" / "roco_world.db"
 USER_TEAM_PATH = ROOT / "data" / "user_team.json"
+META_TEAMS_PATH = ROOT / "data" / "meta_teams.json"
 CUSTOM_MATCHUP_PATH = ROOT / "data" / "models" / "custom_matchup.json"
 STUDIO_TEAMS_PATH = ROOT / "data" / "models" / "studio_teams.json"
 EXP_BUFFER_PATH = ROOT / "data" / "models" / "match_experience.jsonl"
@@ -160,7 +161,40 @@ def _normalize_matchup(raw: dict | None) -> dict:
 
 
 def _load_saved_presets() -> list[dict]:
-    presets: list[dict] = list(BUILTIN_PRESETS)
+    presets: list[dict] = []
+    if META_TEAMS_PATH.exists():
+        try:
+            meta_items = json.loads(META_TEAMS_PATH.read_text(encoding="utf-8"))
+            if isinstance(meta_items, list):
+                for idx, item in enumerate(meta_items):
+                    if not isinstance(item, dict):
+                        continue
+                    slots = item.get("slots") or []
+                    if not isinstance(slots, list) or not slots:
+                        continue
+                    tier = str(item.get("tier") or "S5").strip()
+                    tname = str(item.get("name") or f"S5 热门阵容 {idx + 1}").strip()
+                    presets.append({
+                        "id": f"meta_{item.get('id') or idx}",
+                        "name": f"[{tier}] {tname}",
+                        "magic": "进化之力" if any(bool(s.get("is_boss_form")) for s in slots if isinstance(s, dict)) else "愿力强化",
+                        "builtin": True,
+                        "team": [
+                            {
+                                "pet_name": str(s.get("pet_name", "")).strip(),
+                                "nature": str(s.get("nature", "平衡")).split("（")[0].split("(")[0].strip() or "平衡",
+                                "ivs": list(s.get("ivs") or ["hp", "matk", "spd"])[:3],
+                                "skills": list(s.get("skills") or [])[:4],
+                                "bloodline": str(s.get("bloodline") or "").strip(),
+                            }
+                            for s in slots[:6]
+                            if isinstance(s, dict) and str(s.get("pet_name", "")).strip()
+                        ],
+                    })
+        except Exception:
+            pass
+
+    presets.extend(BUILTIN_PRESETS)
     if USER_TEAM_PATH.exists():
         try:
             ut = json.loads(USER_TEAM_PATH.read_text(encoding="utf-8"))

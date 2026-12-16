@@ -1429,7 +1429,6 @@ export function App() {
             </div>
           </>
         )}
-
       </main>
     </div>
   );
